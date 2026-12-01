@@ -110,7 +110,7 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
 - 三 Tab：站点 / 记录 / 设置；分组卡片列表、胶囊开关、无 FAB、无 Material 波纹。
 - 文案用中文；数字（今日 x/y、连续天数）必须从数据派生，不硬编码。
 
-## 10. 当前状态（更新于 R5 收尾，2026-12-01 23:40）
+## 10. 当前状态（更新于 R5d，2026-12-02 02:05）
 
 - **R1 骨架**：完成。三 Tab、Room、Keystore 加密、生物识别、iOS 组件库、CI。
 - **R2 单站闭环**：完成。内置 WebView 登录与 Cookie 加密入库、Firefox/Custom Tabs 跳转 + 深链 `checkinbox://auth` 回跳（`AuthDeepLink` 纯 JVM 解析、`FirefoxLauncher.callbackUrl` 供站点/用户手动跳转）、规则三入口（录制/表单/JSON）、单站签到执行。
@@ -122,12 +122,17 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
   - **闪退加固**：`CrashLogger`（未捕获异常 / 主线程卡死看门狗 / 业务异常三类落盘到 Download/DSH-Go 与应用私有目录）、`KeystoreKeys.isUsable` + 失效 alias 重建 + StrongBox 回落、`CookieCipher.create()` 三级回落、`WebViewFactory` 逐项 runCatching、`CheckinWorker` lateinit 兜底、`CheckinRunner` eval 8s 超时、`BrowserController` `onRenderProcessGone` 返回 true 接管 + `rendererGone` 短路、`destroy()` 切主线程、Cookie 加密失败转 `CookieSaveException` 由 UI 接住、SAF 启动包 runCatching、备份导入单条账号加密失败跳过并计数。
   - 生物识别：补 `onAuthenticationError` 保持锁定；`onPause/onResume` 实现「切后台 3 分钟重新验证」（`LOCK_AFTER_BACKGROUND_MS`）；`authenticate` 弹不出来时仍放行，但写 `CrashLogger.event("biometric", …)` 留痕。
   - 浏览器页：`generation` 计数重载——渲染进程被回收后 `rendererGone` 永久为 true，用新实例重来，并在加载失败时显示「重新加载」提示条。
-- **验收数字（2026-12-01 23:35 本机真实产物）**：
+- **R5d 收尾三件事**：完成。
+  - **CBOX1 剪贴板导入修复**：旧实现在载荷首个空白处截断（真实书签 719 字符、base64url 长度 mod 4 = 3，`takeWhile { !it.isWhitespace() }` 直接截废），且零宽字符、全角字母数字、坏 UTF-8 全被糊成同一句「录制结果已损坏」。`ClipboardRuleCodec` 改为逐字符清洗（跳过零宽 U+200B/200C/200D/2060/FEFF/00AD、还原全角字母数字与 ＋－／＝＿、`=` 只允许尾部）+ `CharsetDecoder` REPORT 模式，并按失败位置给出可操作文案（少一截 / 中间混进某字符 / 不属于录制结果 / 是书签代码）。
+  - **备份补 proxyMode**：`BackupPayload.normalizedProxyMode()` 归一（越界回落 0），缺省 0 时**不落 JSON key**，旧备份字节形态不变。新增 `BackupServiceTest`。
+  - **站点列表标注代理模式**：`SitesScreen` 副标题追加「· 走代理 / · 直连」。
+- **验收数字（2026-12-02 02:00 本机真实产物）**：
   - `:app:compileDebugKotlin` BUILD SUCCESSFUL。
-  - `:app:testDebugUnitTest` **102 tests / 0 failures / 0 errors / 0 skipped**（15 个测试类）。
+  - `:app:testDebugUnitTest` **123 tests / 0 failures / 0 errors / 0 skipped**（16 个测试类）。
   - `:app:assembleDebug` → `app-debug.apk = 19,021,482 字节（≈18.1MB）`。
   - `:app:assembleRelease`（R8 + shrinkResources）→ `app-release.apk = 2,079,891 字节（≈1.98MB）`，满足 DESIGN §13「release < 15MB」。
-- **未做/待定**：两站真机验收（需用户手机登录态）、代理分流真机验收、CrashLogger 版装机取证、每站独立间隔与随机延迟、启发式 L2 在真实站点的命中率调优、规则市场、GitHub 远程推送（仓库尚无 remote）。
+- **未做/待定**：两站真机验收（需用户手机登录态）、代理分流真机验收、CrashLogger 版装机取证、CBOX1 修复后的真机复测、每站独立间隔与随机延迟、启发式 L2 在真实站点的命中率调优、规则市场。
+- **远端**：`origin = https://github.com/Blackcat-guo/checkin-box.git`（公开仓库，2026-12-02 建）。推送需要带 `workflow` scope 的 token——仓库含 `.github/workflows/build.yml`，缺 scope 会被 GitHub 拒绝。
 
 ## 11. 裁决记录（避免重走弯路）
 - 不用 GeckoView（AAR ≈238MB，装包 +60~90MB，Kotlin 依赖还可能错配）；登录适配改为「内置 WebView + 可跳系统 Firefox/Custom Tabs + 深链回跳 + 手动 Cookie 导入兜底」。系统 Firefox 的 Cookie 读不到，这是硬边界。
