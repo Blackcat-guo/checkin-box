@@ -66,6 +66,7 @@ import com.checkinbox.ui.theme.IosColors
 import com.checkinbox.ui.theme.iosPalette
 import com.checkinbox.webview.BrowserController
 import com.checkinbox.webview.CookieCodec
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -86,7 +87,12 @@ fun SiteDetailScreen(
     autoLogin: Boolean = false,
     onBack: () -> Unit
 ) {
-    val sites by siteDao.observeAll().collectAsStateWithLifecycle(emptyList())
+    // 初始值必须是 null 而不是 emptyList()：Room 的首次查询是异步的，
+    // 用 emptyList() 当初始值会让首帧误判「站点不存在」而立刻 onBack()，
+    // 表现就是点站点行"没反应"。null = 还在查，空列表 = 真的没有。
+    val siteFlow = remember(siteDao) { siteDao.observeAll().map<List<Site>, List<Site>?> { it } }
+    val sitesState by siteFlow.collectAsStateWithLifecycle(initialValue = null)
+    val sites = sitesState ?: return
     val site = sites.firstOrNull { it.id == siteId }
     if (site == null) {
         LaunchedEffect(siteId) { onBack() }
