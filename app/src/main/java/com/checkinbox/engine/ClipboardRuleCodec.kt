@@ -33,11 +33,22 @@ object ClipboardRuleCodec {
         if (text.length > MAX_CHARS) return Decoded(null, "内容太长，不像是录制结果")
         val start = text.indexOf(PREFIX)
         if (start < 0) return Decoded(null, "剪贴板里没有录制结果")
+        // 书签脚本源码里就有 "CBOX1:" 这个字面量。用户如果复制的是书签代码而不是录制结果，
+        // 直接按 indexOf 截取只会解出一堆 JS，报「已损坏」——那是误导，要说清楚该怎么做。
+        if (text.contains("javascript:") || text.contains("window.__cboxRec")) {
+            return Decoded(null, "剪贴板里是书签代码。请先在 Firefox 里打开它，点一下目标按钮，再回来导入")
+        }
         val payload = text.substring(start + PREFIX.length)
             .takeWhile { !it.isWhitespace() }
         if (payload.isEmpty()) return Decoded(null, "录制结果是空的")
 
-        val bytes = runCatching { Base64.getUrlDecoder().decode(payload) }.getOrNull()
+        // 书签脚本产出的是 base64url；但用户可能从别处拷来标准 base64（含 + / =），
+        // 这两种字母表只差三个符号，先归一化再解码，别让人因为一个 '+' 重录一遍。
+        val normalized = payload
+            .replace('+', '-')
+            .replace('/', '_')
+            .trimEnd('=')
+        val bytes = runCatching { Base64.getUrlDecoder().decode(normalized) }.getOrNull()
             ?: return Decoded(null, "录制结果已损坏，请在 Firefox 里重新录制")
         val body = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
             ?: return Decoded(null, "录制结果不是文本")

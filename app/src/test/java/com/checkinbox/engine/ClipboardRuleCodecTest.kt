@@ -101,6 +101,27 @@ class ClipboardRuleCodecTest {
     }
 
     @Test
+    fun decode_accepts_standard_base64_with_plus_and_slash() {
+        // 用户可能从别处拷来标准 base64（含 + / =）；两种字母表只差三个符号，应当都能解。
+        val standard = ClipboardRuleCodec.PREFIX +
+            Base64.getEncoder().encodeToString("""{"schema":1,"match":["glados.cloud"],"actions":[{"type":"click","selector":"#a"}]}""".toByteArray(Charsets.UTF_8))
+        val decoded = ClipboardRuleCodec.decode(standard)
+        assertNull(decoded.error)
+        assertEquals(listOf("glados.cloud"), decoded.rule!!.match)
+    }
+
+    @Test
+    fun pasting_the_bookmarklet_source_reports_clear_hint() {
+        // 书签脚本里含 "CBOX1:" 字面量；复制错了要给出方向，而不是「已损坏」。
+        val decoded = ClipboardRuleCodec.decode(FirefoxBookmarkBuilder.bookmarklet())
+        assertNull(decoded.rule)
+        assertTrue(
+            "错误信息应提示先到 Firefox 里点一下：" + decoded.error,
+            decoded.error!!.contains("书签代码")
+        )
+    }
+
+    @Test
     fun decode_tolerates_surrounding_text_and_newlines() {
         val encoded = ClipboardRuleCodec.encode(recorded)
         val decoded = ClipboardRuleCodec.decode("抄错了也没事\n" + encoded + "\n多余后缀")
