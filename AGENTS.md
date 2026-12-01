@@ -126,6 +126,12 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
   - **CBOX1 剪贴板导入修复**：旧实现在载荷首个空白处截断（真实书签 719 字符、base64url 长度 mod 4 = 3，`takeWhile { !it.isWhitespace() }` 直接截废），且零宽字符、全角字母数字、坏 UTF-8 全被糊成同一句「录制结果已损坏」。`ClipboardRuleCodec` 改为逐字符清洗（跳过零宽 U+200B/200C/200D/2060/FEFF/00AD、还原全角字母数字与 ＋－／＝＿、`=` 只允许尾部）+ `CharsetDecoder` REPORT 模式，并按失败位置给出可操作文案（少一截 / 中间混进某字符 / 不属于录制结果 / 是书签代码）。
   - **备份补 proxyMode**：`BackupPayload.normalizedProxyMode()` 归一（越界回落 0），缺省 0 时**不落 JSON key**，旧备份字节形态不变。新增 `BackupServiceTest`。
   - **站点列表标注代理模式**：`SitesScreen` 副标题追加「· 走代理 / · 直连」。
+- **R5e 启动主线程卡死修复（ANR）**：完成。
+  - 真机取证：`Download/DSH-Go/checkinbox-stall-20261202-033900.txt` 记录「主线程阻塞约 19408ms（可能被系统判定 ANR 并杀掉）」，足迹止于「Application.onCreate 结束 / CookieCipher 完成 persistent=true」；另有 `checkinbox-keystore-20261202-035900.txt` 记录主密钥被永久失效后重建 —— 两者指向同一根因：**StrongBox AES-256 密钥生成发生在启动主线程**（旧代码里 `cookieCipher` 还是 Application 字段初始化器，比 onCreate 更早跑，此时 CrashLogger 都还没装）。
+  - `KeystoreKeys` 改造：`secretKey(alias, allowSlowWork = false)` 主线程路径**只取已有 key**（不探测、不生成），key 缺失抛 `KeyMissingException`；`allowSlowWork = true` 才做 GCM 探测、`KeyPermanentlyInvalidatedException` 时删 alias 重建、以及生成（StrongBox 失败回落 TEE）。新增 `warmUp()` 做后台幂等预热（>300ms 记录耗时）。
+  - `CookieCipher.create()`：只用快路径取主/备用 alias，失败即回落内存密钥（persistent=false），留证但**不再在主线程补建**。
+  - `CheckinBoxApp`：`cookieCipher` 由字段初始化器改为 `_cookieCipher` + synchronized getter（仍非空）；onCreate 里记录 `耗时Nms` 足迹，persistent=false 时用独立线程 `checkinbox-keystore-warmup` 跑 `KeystoreKeys.warmUp()`。
+  - 版本号：`versionCode = 2`、`versionName = "0.6.0"`（此前一直 1 / 0.1.0，导致系统安装页显示「从 0.1.0 更新到 0.1.0」，无法据此判断新旧）。
 - **验收数字（2026-12-02 02:00 本机真实产物）**：
   - `:app:compileDebugKotlin` BUILD SUCCESSFUL。
   - `:app:testDebugUnitTest` **123 tests / 0 failures / 0 errors / 0 skipped**（16 个测试类）。

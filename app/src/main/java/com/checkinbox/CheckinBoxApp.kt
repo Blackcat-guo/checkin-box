@@ -25,9 +25,16 @@ class CheckinBoxApp : Application() {
     lateinit var settings: SettingsStore
         private set
 
-    /** 永远非空：Keystore 不可用时回落到内存密钥（见 CookieCipher.create）。 */
-    var cookieCipher: CookieCipher = CookieCipher.create()
-        private set
+    /**
+     * 永远非空：Keystore 不可用时回落到内存密钥（见 CookieCipher.create）。
+     * R5e：不做字段初始化器直接 create（会比 onCreate 更早跑、且跑在 Keystore 的慢主线程上），
+     * 改为后台补建：[KeystoreKeys.warmUp]，主线程只做快路径（取已有 key / 回落内存 key）。
+     */
+    private var _cookieCipher: CookieCipher? = null
+    private val cookieLock = Any()
+
+    val cookieCipher: CookieCipher
+        get() = synchronized(cookieLock) { _cookieCipher ?: CookieCipher.create().also { _cookieCipher = it } }
 
     lateinit var ruleRepository: RuleRepository
         private set
@@ -55,12 +62,22 @@ class CheckinBoxApp : Application() {
         ruleRepository = RuleRepository(database.siteDao())
 
         // Keystore 失败不许抛：create() 内部已按 主 alias → 备用 alias → 内存密钥 回落。
-        cookieCipher = CookieCipher.create()
-        if (!cookieCipher.persistent) {
-            startupWarning = "系统密钥库不可用，本次运行的 Cookie 只保存在内存里，重启后需要重新登录"
+        // R5e：create() 主路径只取已有 key（不生成/不探测），首次缺失/全不可用才回落内存密钥；
+        // 真正的 Keystore 慢活由下面后台线程跑 warmUp。
+        val cipherStart = android.os.SystemClock.elapsedRealtime()
+        val cipher = CookieCipher.create()
+        val cipherCost = android.os.SystemClock.elapsedRealtime() - cipherStart
+        _cookieCipher = cipher
+        if (!cipher.persistent) {
+            startupWarning = "系统密钥库不可用，本次运行 Cookie 只保存在内存里，重启后需要重新登录"
             CrashLogger.event("startup", "Keystore 不可用，使用临时密钥")
         }
-        CrashLogger.breadcrumb("CookieCipher 完成 persistent=" + cookieCipher.persistent)
+        CrashLogger.breadcrumb("CookieCipher 完成 persistent=" + cipher.persistent + " 耗时" + cipherCost + "ms")
+
+        if (!cipher.persistent) {
+            // 慢活（Keystore 探测/生成）必须丢后台线程，绝不塞回启动主线程（真机曾卡 19.4s → ANR）。
+            Thread({ com.checkinbox.security.KeystoreKeys.warmUp() }, "checkinbox-keystore-warmup").start()
+        }
 
         backupService = BackupService(database.siteDao(), database.accountDao(), cookieCipher)
         CrashLogger.breadcrumb("Application.onCreate 结束")
