@@ -29,6 +29,9 @@ interface SiteDao {
     suspend fun delete(site: Site)
 }
 
+/** 每站点的累计次数与成功次数，用于规则库/站点列表展示。 */
+data class SiteStats(val siteId: Long, val total: Int, val done: Int)
+
 @Dao
 interface AccountDao {
     @Query("SELECT * FROM accounts WHERE siteId = :siteId ORDER BY id ASC")
@@ -54,6 +57,12 @@ interface AccountDao {
 interface LogDao {
     @Query("SELECT * FROM checkin_logs ORDER BY ts DESC LIMIT :limit")
     fun observeRecent(limit: Int = 200): Flow<List<CheckinLog>>
+
+    @Query("SELECT * FROM checkin_logs WHERE ts >= :since ORDER BY ts DESC")
+    fun observeSince(since: Long): Flow<List<CheckinLog>>
+
+    @Query("SELECT siteId, COUNT(*) AS total, SUM(CASE WHEN status IN ('SUCCESS','ALREADY') THEN 1 ELSE 0 END) AS done FROM checkin_logs GROUP BY siteId")
+    fun observeSiteStats(): Flow<List<SiteStats>>
 
     @Query("SELECT * FROM checkin_logs WHERE siteId = :siteId ORDER BY ts DESC LIMIT :limit")
     fun observeBySite(siteId: Long, limit: Int = 100): Flow<List<CheckinLog>>

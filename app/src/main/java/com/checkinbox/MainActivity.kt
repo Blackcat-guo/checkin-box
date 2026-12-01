@@ -36,11 +36,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,8 +51,11 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.checkinbox.data.SettingsStore
 import com.checkinbox.domain.AuthDeepLink
+import com.checkinbox.domain.BatchCheckinRunner
+import com.checkinbox.domain.CheckinService
 import com.checkinbox.ui.components.PrimaryButton
 import com.checkinbox.ui.screens.LogsScreen
+import com.checkinbox.ui.screens.RuleLibraryScreen
 import com.checkinbox.ui.screens.SiteDetailScreen
 import com.checkinbox.ui.screens.SettingsScreen
 import com.checkinbox.ui.screens.SitesScreen
@@ -148,7 +153,22 @@ private fun MainTabs(
     var detailSiteId by rememberSaveable { mutableLongStateOf(-1L) }
     // 深链回跳后是否直接打开内置浏览器补登录。
     var autoLogin by rememberSaveable { mutableStateOf(false) }
+    // 规则库是设置页进来的全屏子页，不占用 Tab。
+    var ruleLibrary by rememberSaveable { mutableStateOf(false) }
     val palette = iosPalette()
+    val context = LocalContext.current
+    val batchRunner = remember(app) {
+        BatchCheckinRunner(
+            context = app,
+            siteDao = app.db.siteDao(),
+            service = CheckinService(
+                siteDao = app.db.siteDao(),
+                accountDao = app.db.accountDao(),
+                logDao = app.db.logDao(),
+                cookieCipher = app.cookieCipher
+            )
+        )
+    }
 
     LaunchedEffect(authRequest) {
         val request = authRequest ?: return@LaunchedEffect
@@ -161,6 +181,18 @@ private fun MainTabs(
             tab = 0
         }
         onAuthConsumed()
+    }
+
+    if (ruleLibrary) {
+        BackHandler { ruleLibrary = false }
+        RuleLibraryScreen(
+            siteDao = app.db.siteDao(),
+            logDao = app.db.logDao(),
+            ruleRepository = app.ruleRepository,
+            onOpenEditor = { siteId -> ruleLibrary = false; detailSiteId = siteId; autoLogin = false },
+            onBack = { ruleLibrary = false }
+        )
+        return
     }
 
     if (detailSiteId >= 0L) {
@@ -184,9 +216,17 @@ private fun MainTabs(
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (tab) {
-                0 -> SitesScreen(app.db.siteDao(), onOpenSite = { detailSiteId = it; autoLogin = false })
+                0 -> SitesScreen(
+                    siteDao = app.db.siteDao(),
+                    onOpenSite = { detailSiteId = it; autoLogin = false },
+                    batchRunner = batchRunner
+                )
                 1 -> LogsScreen(app.db.logDao(), app.db.siteDao())
-                else -> SettingsScreen(app.settings, app.backupService)
+                else -> SettingsScreen(
+                    settings = app.settings,
+                    backupService = app.backupService,
+                    onOpenRuleLibrary = { ruleLibrary = true }
+                )
             }
         }
     }

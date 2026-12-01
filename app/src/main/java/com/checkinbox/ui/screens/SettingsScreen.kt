@@ -52,6 +52,7 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(
     settings: SettingsStore,
     backupService: BackupService,
+    onOpenRuleLibrary: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -164,8 +165,9 @@ fun SettingsScreen(
         SectionCard {
             IosRow(
                 title = "规则库",
-                subtitle = "录制、手写、粘贴 JSON 三种方式给任意站点建规则（R3 开放）",
-                trailing = { Text("即将开放", fontSize = 13.sp, color = palette.secondary) }
+                subtitle = "查看/编辑每条规则，导入导出，整包备份",
+                onClick = onOpenRuleLibrary,
+                trailing = { Text("›", fontSize = 20.sp, color = palette.secondary) }
             )
         }
 

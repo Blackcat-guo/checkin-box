@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -39,6 +42,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.checkinbox.data.Site
 import com.checkinbox.data.SiteDao
+import com.checkinbox.domain.BatchCheckinRunner
+import com.checkinbox.domain.BatchItem
+import com.checkinbox.domain.BatchProgress
 import com.checkinbox.ui.components.EmptyState
 import com.checkinbox.ui.components.IosDivider
 import com.checkinbox.ui.components.IosRow
@@ -48,17 +54,21 @@ import com.checkinbox.ui.components.SectionCard
 import com.checkinbox.ui.components.StatusPill
 import com.checkinbox.ui.theme.IosColors
 import com.checkinbox.ui.theme.iosPalette
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
 fun SitesScreen(
     siteDao: SiteDao,
     onOpenSite: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    batchRunner: BatchCheckinRunner? = null
 ) {
     val sites by siteDao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
     val scope = rememberCoroutineScope()
     var showAdd by remember { mutableStateOf(false) }
+    var batchProgress by remember { mutableStateOf<BatchProgress?>(null) }
+    var batchJob by remember { mutableStateOf<Job?>(null) }
     val palette = iosPalette()
 
     Column(modifier.fillMaxSize().statusBarsPadding()) {
@@ -67,6 +77,25 @@ fun SitesScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             LargeTitle("站点", Modifier.weight(1f))
+            if (batchRunner != null && sites.any { it.enabled }) {
+                Text(
+                    if (batchJob?.isActive == true) "签到中…" else "全部签到",
+                    modifier = Modifier
+                        .padding(end = 10.dp)
+                        .clickable(enabled = batchJob?.isActive != true) {
+                            batchProgress = BatchProgress(0, sites.count { it.enabled }, null, emptyList())
+                            batchJob = scope.launch {
+                                val items = batchRunner.runAll { progress ->
+                                    batchProgress = progress
+                                }
+                                batchProgress = BatchProgress(items.size, sites.count { it.enabled }, null, items)
+                            }
+                        }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    fontSize = 15.sp,
+                    color = IosColors.Blue
+                )
+            }
             Box(
                 Modifier
                     .padding(end = 20.dp)
@@ -121,6 +150,19 @@ fun SitesScreen(
         }
     }
 
+    batchProgress?.let { progress ->
+        BatchDialog(
+            progress = progress,
+            running = batchJob?.isActive == true,
+            onCancel = { batchJob?.cancel(); batchJob = null },
+            onDismiss = {
+                batchJob?.cancel()
+                batchJob = null
+                batchProgress = null
+            }
+        )
+    }
+
     if (showAdd) {
         AddSiteDialog(
             onDismiss = { showAdd = false },
@@ -133,6 +175,71 @@ fun SitesScreen(
         )
     }
 
+}
+
+/** 批量签到的进度面板：边跑边出结果，可中途停止。 */
+@Composable
+private fun BatchDialog(
+    progress: BatchProgress,
+    running: Boolean,
+    onCancel: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = iosPalette()
+    Dialog(onDismissRequest = { if (!running) onDismiss() }) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(palette.card, RoundedCornerShape(16.dp))
+                .padding(20.dp)
+        ) {
+            Text(
+                if (running) "正在签到" else "签到完成",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.text
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                progress.done.toString() + " / " + progress.total +
+                    (progress.current?.let { " · " + it } ?: ""),
+                fontSize = 13.sp,
+                color = palette.secondary
+            )
+            Spacer(Modifier.height(12.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                progress.items.forEach { item ->
+                    BatchRow(item)
+                    IosDivider()
+                }
+                if (progress.items.isEmpty()) {
+                    Text("等待第一个站点返回…", fontSize = 13.sp, color = palette.secondary)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (running) {
+                    TextButton(onClick = onCancel) { Text("停止", color = IosColors.Red) }
+                } else {
+                    TextButton(onClick = onDismiss) { Text("完成", color = IosColors.Blue) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatchRow(item: BatchItem) {
+    val palette = iosPalette()
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(item.name, fontSize = 15.sp, color = palette.text, modifier = Modifier.weight(1f))
+        StatusPill(item.status)
+    }
 }
 
 @Composable
