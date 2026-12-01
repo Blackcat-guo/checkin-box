@@ -110,7 +110,7 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
 - 三 Tab：站点 / 记录 / 设置；分组卡片列表、胶囊开关、无 FAB、无 Material 波纹。
 - 文案用中文；数字（今日 x/y、连续天数）必须从数据派生，不硬编码。
 
-## 10. 当前状态（更新于 R5d，2026-12-02 02:05）
+## 10. 当前状态（更新于 R5f + UI 批次 1，2026-12-02）
 
 - **R1 骨架**：完成。三 Tab、Room、Keystore 加密、生物识别、iOS 组件库、CI。
 - **R2 单站闭环**：完成。内置 WebView 登录与 Cookie 加密入库、Firefox/Custom Tabs 跳转 + 深链 `checkinbox://auth` 回跳（`AuthDeepLink` 纯 JVM 解析、`FirefoxLauncher.callbackUrl` 供站点/用户手动跳转）、规则三入口（录制/表单/JSON）、单站签到执行。
@@ -131,11 +131,11 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
   - `KeystoreKeys` 改造：`secretKey(alias, allowSlowWork = false)` 主线程路径**只取已有 key**（不探测、不生成），key 缺失抛 `KeyMissingException`；`allowSlowWork = true` 才做 GCM 探测、`KeyPermanentlyInvalidatedException` 时删 alias 重建、以及生成（StrongBox 失败回落 TEE）。新增 `warmUp()` 做后台幂等预热（>300ms 记录耗时）。
   - `CookieCipher.create()`：只用快路径取主/备用 alias，失败即回落内存密钥（persistent=false），留证但**不再在主线程补建**。
   - `CheckinBoxApp`：`cookieCipher` 由字段初始化器改为 `_cookieCipher` + synchronized getter（仍非空）；onCreate 里记录 `耗时Nms` 足迹，persistent=false 时用独立线程 `checkinbox-keystore-warmup` 跑 `KeystoreKeys.warmUp()`。
-  - 版本号：`versionCode = 2`、`versionName = "0.6.0"`（此前一直 1 / 0.1.0，导致系统安装页显示「从 0.1.0 更新到 0.1.0」，无法据此判断新旧）。
-- **验收数字（2026-12-02 02:00 本机真实产物）**：
+  - 版本号：`versionCode = 3`、`versionName = "0.6.1"`（此前一直 1 / 0.1.0 / 0.6.0，导致系统安装页显示「从 0.1.0 更新到 0.6.1」，可据此判断为主要版本提升；前置 0.6.0 版在 R5e 里做了内存密钥预热，真机复测请重新覆盖安装 v0.6.1+）。
+- **验收数字（2026-12-02 07:50 本机真实产物）**：
   - `:app:compileDebugKotlin` BUILD SUCCESSFUL。
-  - `:app:testDebugUnitTest` **123 tests / 0 failures / 0 errors / 0 skipped**（16 个测试类）。
-  - `:app:assembleDebug` → `app-debug.apk = 19,021,482 字节（≈18.1MB）`。
+  - `:app:testDebugUnitTest` **126 tests / 0 failures / 0 errors / 0 skipped**（17 个测试类）。
+  - `:app:assembleDebug` → `app-debug.apk = 12,902,841 字节`，sha256 `07a051a501857beff25c8f0db71710a89f6b2b0115dfdd09c31a74a5a9721750`。
   - `:app:assembleRelease`（R8 + shrinkResources）→ `app-release.apk = 2,079,891 字节（≈1.98MB）`，满足 DESIGN §13「release < 15MB」。
 - **未做/待定**：两站真机验收（需用户手机登录态）、代理分流真机验收、CrashLogger 版装机取证、CBOX1 修复后的真机复测、每站独立间隔与随机延迟、启发式 L2 在真实站点的命中率调优、规则市场。
 - **远端**：`origin = https://github.com/Blackcat-guo/checkin-box.git`（公开仓库，2026-12-02 建，已推 `8d4ac30`）。推送需要带 `workflow` scope 的 token——仓库含 `.github/workflows/build.yml`，缺 scope 会被 GitHub 拒绝。

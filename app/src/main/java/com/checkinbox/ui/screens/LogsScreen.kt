@@ -32,6 +32,7 @@ import com.checkinbox.data.LogDao
 import com.checkinbox.data.SiteDao
 import com.checkinbox.domain.DayCount
 import com.checkinbox.domain.Stats
+import com.checkinbox.ui.components.ConfirmDialog
 import com.checkinbox.ui.components.EmptyState
 import com.checkinbox.ui.components.IosDivider
 import com.checkinbox.ui.components.LargeTitle

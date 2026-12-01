@@ -5,6 +5,8 @@ import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
@@ -27,8 +29,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +55,7 @@ import com.checkinbox.diag.CrashLogger
 import com.checkinbox.domain.AuthDeepLink
 import com.checkinbox.domain.BatchCheckinRunner
 import com.checkinbox.domain.CheckinService
+import com.checkinbox.ui.components.IosIcon
 import com.checkinbox.ui.components.PrimaryButton
 import com.checkinbox.ui.screens.LogsScreen
 import com.checkinbox.ui.screens.RuleLibraryScreen
@@ -183,159 +185,160 @@ class MainActivity : FragmentActivity() {
             locked.value = false
         }
     }
-}
 
-@Composable
-private fun MainTabs(
-    app: CheckinBoxApp,
-    authRequest: AuthDeepLink.Request?,
-    onAuthConsumed: () -> Unit
-) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    // -1 表示不在详情页；用 Long 哨兵值是为了能直接进 rememberSaveable。
-    var detailSiteId by rememberSaveable { mutableLongStateOf(-1L) }
-    // 深链回跳后是否直接打开内置浏览器补登录。
-    var autoLogin by rememberSaveable { mutableStateOf(false) }
-    // 规则库是设置页进来的全屏子页，不占用 Tab。
-    var ruleLibrary by rememberSaveable { mutableStateOf(false) }
-    val palette = iosPalette()
-    val context = LocalContext.current
-    val batchRunner = remember(app) {
-        BatchCheckinRunner(
-            context = app,
-            siteDao = app.db.siteDao(),
-            service = CheckinService(
+    @Composable
+    private fun MainTabs(
+        app: CheckinBoxApp,
+        authRequest: AuthDeepLink.Request?,
+        onAuthConsumed: () -> Unit
+    ) {
+        var tab by rememberSaveable { mutableIntStateOf(0) }
+        // -1 表示不在详情页；用 Long 哨兵值是为了能直接进 rememberSaveable。
+        var detailSiteId by rememberSaveable { mutableLongStateOf(-1L) }
+        // 深链回跳后是否直接打开内置浏览器补登录。
+        var autoLogin by rememberSaveable { mutableStateOf(false) }
+        // 规则库是设置页进来的全屏子页，不占用 Tab。
+        var ruleLibrary by rememberSaveable { mutableStateOf(false) }
+        val palette = iosPalette()
+        val context = LocalContext.current
+        val batchRunner = remember(app) {
+            BatchCheckinRunner(
+                context = app,
+                siteDao = app.db.siteDao(),
+                service = CheckinService(
+                    siteDao = app.db.siteDao(),
+                    accountDao = app.db.accountDao(),
+                    logDao = app.db.logDao(),
+                    cookieCipher = app.cookieCipher
+                )
+            )
+        }
+
+        LaunchedEffect(authRequest) {
+            val request = authRequest ?: return@LaunchedEffect
+            val resolved = request.siteId ?: request.siteUrl?.let { url ->
+                app.db.siteDao().all().firstOrNull { it.url.trim().equals(url.trim(), ignoreCase = true) }?.id
+            }
+            if (resolved != null) {
+                detailSiteId = resolved
+                autoLogin = true
+                tab = 0
+            }
+            onAuthConsumed()
+        }
+
+        if (ruleLibrary) {
+            BackHandler { ruleLibrary = false }
+            RuleLibraryScreen(
+                siteDao = app.db.siteDao(),
+                logDao = app.db.logDao(),
+                ruleRepository = app.ruleRepository,
+                onOpenEditor = { siteId -> ruleLibrary = false; detailSiteId = siteId; autoLogin = false },
+                onBack = { ruleLibrary = false }
+            )
+            return
+        }
+
+        if (detailSiteId >= 0L) {
+            BackHandler { detailSiteId = -1L }
+            SiteDetailScreen(
+                siteId = detailSiteId,
                 siteDao = app.db.siteDao(),
                 accountDao = app.db.accountDao(),
                 logDao = app.db.logDao(),
-                cookieCipher = app.cookieCipher
+                ruleRepository = app.ruleRepository,
+                cookieCipher = app.cookieCipher,
+                autoLogin = autoLogin,
+                onBack = { detailSiteId = -1L; autoLogin = false }
             )
-        )
-    }
-
-    LaunchedEffect(authRequest) {
-        val request = authRequest ?: return@LaunchedEffect
-        val resolved = request.siteId ?: request.siteUrl?.let { url ->
-            app.db.siteDao().all().firstOrNull { it.url.trim().equals(url.trim(), ignoreCase = true) }?.id
+            return
         }
-        if (resolved != null) {
-            detailSiteId = resolved
-            autoLogin = true
-            tab = 0
-        }
-        onAuthConsumed()
-    }
 
-    if (ruleLibrary) {
-        BackHandler { ruleLibrary = false }
-        RuleLibraryScreen(
-            siteDao = app.db.siteDao(),
-            logDao = app.db.logDao(),
-            ruleRepository = app.ruleRepository,
-            onOpenEditor = { siteId -> ruleLibrary = false; detailSiteId = siteId; autoLogin = false },
-            onBack = { ruleLibrary = false }
-        )
-        return
-    }
-
-    if (detailSiteId >= 0L) {
-        BackHandler { detailSiteId = -1L }
-        SiteDetailScreen(
-            siteId = detailSiteId,
-            siteDao = app.db.siteDao(),
-            accountDao = app.db.accountDao(),
-            logDao = app.db.logDao(),
-            ruleRepository = app.ruleRepository,
-            cookieCipher = app.cookieCipher,
-            autoLogin = autoLogin,
-            onBack = { detailSiteId = -1L; autoLogin = false }
-        )
-        return
-    }
-
-    Scaffold(
-        containerColor = palette.background,
-        bottomBar = { IosTabBar(tab) { tab = it } }
-    ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
-            when (tab) {
-                0 -> SitesScreen(
-                    siteDao = app.db.siteDao(),
-                    onOpenSite = { detailSiteId = it; autoLogin = false },
-                    batchRunner = batchRunner
-                )
-                1 -> LogsScreen(app.db.logDao(), app.db.siteDao())
-                else -> SettingsScreen(
-                    settings = app.settings,
-                    backupService = app.backupService,
-                    onOpenRuleLibrary = { ruleLibrary = true }
-                )
+        Column(Modifier.fillMaxSize().background(palette.background)) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                // Tab 切换用淡入淡出，避免页面硬闪（iOS 换页的观感来源）。
+                Crossfade(targetState = tab, animationSpec = tween(durationMillis = 180), label = "tab") { current ->
+                    when (current) {
+                        0 -> SitesScreen(
+                            siteDao = app.db.siteDao(),
+                            onOpenSite = { detailSiteId = it; autoLogin = false },
+                            batchRunner = batchRunner
+                        )
+                        1 -> LogsScreen(app.db.logDao(), app.db.siteDao())
+                        else -> SettingsScreen(
+                            settings = app.settings,
+                            backupService = app.backupService,
+                            onOpenRuleLibrary = { ruleLibrary = true }
+                        )
+                    }
+                }
             }
+            IosTabBar(selected = tab, onSelect = { tab = it })
         }
     }
-}
 
-@Composable
-private fun IosTabBar(selected: Int, onSelect: (Int) -> Unit) {
-    val palette = iosPalette()
-    val items = listOf(
-        Triple("站点", Icons.Rounded.CheckCircle, 0),
-        Triple("记录", Icons.Rounded.DateRange, 1),
-        Triple("设置", Icons.Rounded.Settings, 2)
-    )
-    Column(Modifier.background(palette.card)) {
-        Box(Modifier.fillMaxWidth().height(0.5.dp).background(palette.separator))
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .height(54.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            items.forEach { (label, icon, index) ->
-                val tint = if (selected == index) IosColors.Blue else palette.secondary
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .clickable { onSelect(index) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
-                    Text(label, fontSize = 11.sp, color = tint)
+    @Composable
+    private fun IosTabBar(selected: Int, onSelect: (Int) -> Unit) {
+        val palette = iosPalette()
+        val items = listOf(
+            Triple("站点", Icons.Rounded.CheckCircle, 0),
+            Triple("记录", Icons.Rounded.DateRange, 1),
+            Triple("设置", Icons.Rounded.Settings, 2)
+        )
+        Column(Modifier.background(palette.card)) {
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(palette.separator))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .height(54.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items.forEach { (label, icon, index) ->
+                    val tint = if (selected == index) IosColors.Blue else palette.secondary
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .clickable { onSelect(index) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        IosIcon(icon, tint = tint, modifier = Modifier.size(22.dp))
+                        Text(label, fontSize = 11.sp, color = tint)
+                    }
                 }
             }
         }
     }
-}
 
-@Composable
-private fun LockScreen(onUnlock: () -> Unit) {
-    val palette = iosPalette()
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(palette.background)
-            .statusBarsPadding()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Box(
+    @Composable
+    private fun LockScreen(onUnlock: () -> Unit) {
+        val palette = iosPalette()
+        Column(
             Modifier
-                .size(72.dp)
-                .background(IosColors.Blue.copy(alpha = 0.12f), CircleShape),
-            contentAlignment = Alignment.Center
+                .fillMaxSize()
+                .background(palette.background)
+                .statusBarsPadding()
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Icon(Icons.Rounded.Lock, contentDescription = null, tint = IosColors.Blue, modifier = Modifier.size(34.dp))
+            Box(
+                Modifier
+                    .size(72.dp)
+                    .background(IosColors.Blue.copy(alpha = 0.12f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                IosIcon(Icons.Rounded.Lock, tint = IosColors.Blue, modifier = Modifier.size(34.dp))
+            }
+            Spacer(Modifier.height(18.dp))
+            Text("签到盒已锁定", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+            Spacer(Modifier.height(8.dp))
+            Text("验证指纹或面容后继续", fontSize = 14.sp, color = palette.secondary)
+            Spacer(Modifier.height(28.dp))
+            PrimaryButton("解锁", onClick = onUnlock)
         }
-        Spacer(Modifier.height(18.dp))
-        Text("签到盒已锁定", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
-        Spacer(Modifier.height(8.dp))
-        Text("验证指纹或面容后继续", fontSize = 14.sp, color = palette.secondary)
-        Spacer(Modifier.height(28.dp))
-        PrimaryButton("解锁", onClick = onUnlock)
     }
 }

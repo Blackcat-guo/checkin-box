@@ -43,6 +43,7 @@ import com.checkinbox.data.SettingsStore
 import com.checkinbox.diag.CrashLogger
 import com.checkinbox.notify.CheckinNotifier
 import com.checkinbox.work.CheckinScheduler
+import com.checkinbox.ui.components.ConfirmDialog
 import com.checkinbox.ui.components.IosDivider
 import com.checkinbox.ui.components.IosRow
 import com.checkinbox.ui.components.IosSwitch

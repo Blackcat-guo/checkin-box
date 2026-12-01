@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -20,13 +18,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,9 +44,13 @@ import com.checkinbox.domain.BatchItem
 import com.checkinbox.domain.BatchProgress
 import com.checkinbox.ui.components.EmptyState
 import com.checkinbox.ui.components.IosDivider
+import com.checkinbox.ui.components.IosIcon
 import com.checkinbox.ui.components.IosRow
 import com.checkinbox.ui.components.IosSwitch
+import com.checkinbox.ui.components.IosTextButton
+import com.checkinbox.ui.components.IosTextField
 import com.checkinbox.ui.components.LargeTitle
+import com.checkinbox.ui.components.SecondaryButton
 import com.checkinbox.ui.components.SectionCard
 import com.checkinbox.ui.components.StatusPill
 import com.checkinbox.ui.theme.IosColors
@@ -64,6 +65,7 @@ private fun proxySuffix(mode: Int): String = when (mode) {
     else -> ""
 }
 
+/** 站点列表页：iOS 卡片列表 + 代理标签，全部用 iOS 自绘组件，不依赖 material3。 */
 @Composable
 fun SitesScreen(
     siteDao: SiteDao,
@@ -85,22 +87,19 @@ fun SitesScreen(
         ) {
             LargeTitle("站点", Modifier.weight(1f))
             if (batchRunner != null && sites.any { it.enabled }) {
-                Text(
-                    if (batchJob?.isActive == true) "签到中…" else "全部签到",
-                    modifier = Modifier
-                        .padding(end = 10.dp)
-                        .clickable(enabled = batchJob?.isActive != true) {
-                            batchProgress = BatchProgress(0, sites.count { it.enabled }, null, emptyList())
-                            batchJob = scope.launch {
-                                val items = batchRunner.runAll { progress ->
-                                    batchProgress = progress
-                                }
-                                batchProgress = BatchProgress(items.size, sites.count { it.enabled }, null, items)
+                IosTextButton(
+                    text = if (batchJob?.isActive == true) "签到中…" else "全部签到",
+                    onClick = {
+                        batchProgress = BatchProgress(0, sites.count { it.enabled }, null, emptyList())
+                        batchJob = scope.launch {
+                            val items = batchRunner.runAll { progress ->
+                                batchProgress = progress
                             }
+                            batchProgress = BatchProgress(items.size, sites.count { it.enabled }, null, items)
                         }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    fontSize = 15.sp,
-                    color = IosColors.Blue
+                    },
+                    modifier = Modifier.padding(end = 10.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+                    enabled = batchJob?.isActive != true
                 )
             }
             Box(
@@ -111,7 +110,7 @@ fun SitesScreen(
                     .clickable { showAdd = true },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = "添加站点", tint = IosColors.Blue)
+                IosIcon(Icons.Rounded.Add, tint = IosColors.Blue, modifier = Modifier.size(22.dp))
             }
         }
 
@@ -130,20 +129,15 @@ fun SitesScreen(
                                 title = site.name,
                                 subtitle = site.url + proxySuffix(site.proxyMode),
                                 leading = {
-                                    Icon(
-                                        Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                        tint = IosColors.Blue,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    IosIcon(Icons.Rounded.CheckCircle, tint = IosColors.Blue, modifier = Modifier.size(22.dp))
                                 },
                                 trailing = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         StatusPill(site.lastStatus)
                                         Spacer(Modifier.width(8.dp))
-                                        IosSwitch(site.enabled) { enabled ->
+                                        IosSwitch(site.enabled, onCheckedChange = { enabled ->
                                             scope.launch { siteDao.update(site.copy(enabled = enabled)) }
-                                        }
+                                        })
                                     }
                                 },
                                 onClick = { onOpenSite(site.id) }
@@ -155,33 +149,32 @@ fun SitesScreen(
                 item { Spacer(Modifier.height(24.dp)) }
             }
         }
-    }
 
-    batchProgress?.let { progress ->
-        BatchDialog(
-            progress = progress,
-            running = batchJob?.isActive == true,
-            onCancel = { batchJob?.cancel(); batchJob = null },
-            onDismiss = {
-                batchJob?.cancel()
-                batchJob = null
-                batchProgress = null
-            }
-        )
-    }
-
-    if (showAdd) {
-        AddSiteDialog(
-            onDismiss = { showAdd = false },
-            onConfirm = { name, url ->
-                scope.launch {
-                    siteDao.insert(Site(name = name, url = url))
-                    showAdd = false
+        batchProgress?.let { progress ->
+            BatchDialog(
+                progress = progress,
+                running = batchJob?.isActive == true,
+                onCancel = { batchJob?.cancel(); batchJob = null },
+                onDismiss = {
+                    batchJob?.cancel()
+                    batchJob = null
+                    batchProgress = null
                 }
-            }
-        )
-    }
+            )
+        }
 
+        if (showAdd) {
+            AddSiteDialog(
+                onDismiss = { showAdd = false },
+                onConfirm = { name, url ->
+                    scope.launch {
+                        siteDao.insert(Site(name = name, url = url))
+                        showAdd = false
+                    }
+                }
+            )
+        }
+    }
 }
 
 /** 批量签到的进度面板：边跑边出结果，可中途停止。 */
@@ -231,9 +224,9 @@ private fun BatchDialog(
             Spacer(Modifier.height(14.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 if (running) {
-                    TextButton(onClick = onCancel) { Text("停止", color = IosColors.Red) }
+                    IosTextButton(text = "停止", onClick = onCancel)
                 } else {
-                    TextButton(onClick = onDismiss) { Text("完成", color = IosColors.Blue) }
+                    IosTextButton(text = "完成", onClick = onDismiss)
                 }
             }
         }
@@ -265,58 +258,17 @@ private fun AddSiteDialog(onDismiss: () -> Unit, onConfirm: (String, String) -> 
         ) {
             Text("添加站点", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.text)
             Spacer(Modifier.height(14.dp))
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("名称") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            IosTextField(value = name, onValueChange = { name = it }, label = "名称")
             Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = url,
-                onValueChange = { url = it },
-                label = { Text("网址（含 https://）") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            IosTextField(value = url, onValueChange = { url = it }, label = "网址（含 https://）")
             Spacer(Modifier.height(6.dp))
             Text("保存后可在详情里录制或手写签到规则", fontSize = 12.sp, color = palette.secondary)
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("取消", color = IosColors.Blue) }
-                TextButton(enabled = valid, onClick = { onConfirm(name.trim(), url.trim()) }) {
-                    Text("添加", color = if (valid) IosColors.Blue else IosColors.Gray)
-                }
+                IosTextButton(text = "取消", onClick = onDismiss)
+                IosTextButton(text = "添加", enabled = valid, onClick = { onConfirm(name.trim(), url.trim()) })
             }
         }
     }
 }
 
-@Composable
-fun ConfirmDialog(
-    title: String,
-    message: String,
-    confirmText: String,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    val palette = iosPalette()
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(palette.card, RoundedCornerShape(16.dp))
-                .padding(20.dp)
-        ) {
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
-            Spacer(Modifier.height(8.dp))
-            Text(message, fontSize = 14.sp, color = palette.secondary)
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("取消", color = IosColors.Blue) }
-                TextButton(onClick = onConfirm) { Text(confirmText, color = IosColors.Red) }
-            }
-        }
-    }
-}

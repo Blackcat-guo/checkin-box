@@ -43,6 +43,7 @@ import com.checkinbox.engine.Rule
 import com.checkinbox.engine.RuleAction
 import com.checkinbox.engine.RuleValidation
 import com.checkinbox.engine.RuleValidator
+import com.checkinbox.ui.components.ConfirmDialog
 import com.checkinbox.ui.components.IosDivider
 import com.checkinbox.ui.components.SectionCard
 import com.checkinbox.ui.components.SectionHeader

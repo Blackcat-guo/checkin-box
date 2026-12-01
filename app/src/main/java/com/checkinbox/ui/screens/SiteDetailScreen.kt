@@ -61,6 +61,7 @@ import com.checkinbox.domain.RuleRepository
 import com.checkinbox.engine.CheckinResult
 import com.checkinbox.engine.Rule
 import com.checkinbox.security.CookieCipher
+import com.checkinbox.ui.components.ConfirmDialog
 import com.checkinbox.ui.components.IosDivider
 import com.checkinbox.ui.components.IosRow
 import com.checkinbox.ui.components.SectionCard
