@@ -1,0 +1,84 @@
+package com.checkinbox.notify
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.checkinbox.R
+import com.checkinbox.data.CheckinStatus
+import com.checkinbox.domain.BatchItem
+
+/**
+ * 定时签到的结果通知。
+ * 只报数量与需要处理的站点，绝不把 Cookie、消息原文里的敏感内容贴进通知。
+ */
+object CheckinNotifier {
+
+    const val CHANNEL_ID = "daily_checkin"
+    private const val NOTIFICATION_ID = 2001
+
+    fun canPost(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_ID,
+                "定时签到",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply { description = "每日定时签到完成后提醒结果" }
+        )
+    }
+
+    fun post(context: Context, title: String, text: String) {
+        if (!canPost(context)) return
+        ensureChannel(context)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        runCatching { manager.notify(NOTIFICATION_ID, notification) }
+    }
+
+    /** 汇总一次批量结果：成功/已签/失败/需登录/未知分别计数，只点出需要人工处理的站名。 */
+    fun finished(context: Context, items: List<BatchItem>) {
+        if (items.isEmpty()) return
+        val done = items.count { it.status == CheckinStatus.SUCCESS || it.status == CheckinStatus.ALREADY }
+        val failed = items.count { it.status == CheckinStatus.FAILED }
+        val needLogin = items.count { it.status == CheckinStatus.NEED_LOGIN }
+        val unknown = items.count { it.status == CheckinStatus.UNKNOWN }
+        val parts = mutableListOf<String>()
+        parts += "成功 " + done + "/" + items.size
+        if (failed > 0) parts += "失败 " + failed
+        if (needLogin > 0) parts += "需登录 " + needLogin
+        if (unknown > 0) parts += "未知 " + unknown
+        val attention = items
+            .filter { it.status == CheckinStatus.NEED_LOGIN || it.status == CheckinStatus.FAILED }
+            .map { it.name }
+            .distinct()
+            .take(3)
+        val text = if (attention.isEmpty()) {
+            parts.joinToString(" · ")
+        } else {
+            parts.joinToString(" · ") + "\n需要处理：" + attention.joinToString("、")
+        }
+        post(context, "签到完成", text)
+    }
+}

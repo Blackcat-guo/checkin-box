@@ -39,7 +39,8 @@ Android 原生 App（Kotlin + Jetpack Compose，自绘 iOS 风格）：在一台
   /root/gradle-dist/gradle-8.14.3/bin/gradle :app:assembleDebug          # 出 APK
   /root/gradle-dist/gradle-8.14.3/bin/gradle :app:testDebugUnitTest      # JVM 单测
   ```
-  APK 产物：`app/build/outputs/apk/debug/app-debug.apk`。
+  APK 产物：`app/build/outputs/apk/debug/app-debug.apk`（release 在 `app/build/outputs/apk/release/`）。
+  体积基线：debug ≈18MB（未压缩 dex）、release ≈2MB（R8），验收只对 release 设上限。
 
 ## 4. 代码结构（R1 已落地的文件）
 ```
@@ -55,7 +56,17 @@ app/src/main/java/com/checkinbox/
   ui/theme/               Theme.kt（IosColors/CheckinBoxTheme）
   ui/components/          IosComponents.kt（SectionCard/IosRow/IosSwitch/StatusPill…）
   ui/screens/             SitesScreen / LogsScreen / SettingsScreen
-app/src/test/java/com/checkinbox/   5 个 JVM 测试类（规则校验/选择器/打分/加密/备份）
+                          SiteDetailScreen（单站：账号/规则/浏览器/日志）
+                          BrowserScreen（内置 WebView 登录与录制）
+                          RuleEditorScreen（表单 + 原始 JSON 双入口）
+                          RuleLibraryScreen（规则库、整包/粘贴导入导出）
+  domain/                 AuthDeepLink、Stats、RuleBundle、RetryPolicy、
+                          BatchCheckinRunner、ScheduleMath、CheckinService
+  webview/                WebViewFactory、BrowserController、ProxyApplier、FirefoxLauncher
+  notify/                 CheckinNotifier（daily_checkin 渠道 + 汇总通知）
+  work/                   CheckinWorker、CheckinScheduler（唯一的 WorkManager 入口）
+app/src/test/java/com/checkinbox/   11 个 JVM 测试类、62 例（规则校验/选择器/打分/加密/备份/
+                                    深链解析/备份负载/统计与热力图/规则包/重试策略/调度时间计算）
 docs/DESIGN.md            设计权威版本（v0.2）
 ```
 依赖方向：ui → domain → engine/data/security，禁止反向。
@@ -64,7 +75,7 @@ docs/DESIGN.md            设计权威版本（v0.2）
 - `Site.ruleJson`：null = 走启发式；非空 = 用户或内置规则。
 - `Account.cookieCipher: ByteArray`：AES-256-GCM 密文，AAD = `site:<siteId>`，密钥在 Android Keystore（alias `checkinbox.cookie.v1`）。
 - `CheckinLog.status`：SUCCESS | ALREADY | FAILED | NEED_LOGIN | SKIPPED | UNKNOWN。
-- `Setting`：键值表；已约定键 `proxy_enabled`、`proxy_spec`、`biometric_lock`、`onboarded`（见 SettingsStore 常量）。
+- `Setting`：键值表；已约定键 `proxy_enabled`、`proxy_spec`、`biometric_lock`、`onboarded`、`schedule_enabled`、`schedule_hour`（见 SettingsStore 常量）。`schedule_hour` 存字符串形式的 0..23。
 - Room `version = 1`、`exportSchema = true`，schema 输出到 `app/schemas`；改表必须写 Migration 并升版本，禁止 destructive migration。
 
 ## 6. 规则系统（核心契约）
@@ -99,16 +110,26 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
 - 三 Tab：站点 / 记录 / 设置；分组卡片列表、胶囊开关、无 FAB、无 Material 波纹。
 - 文案用中文；数字（今日 x/y、连续天数）必须从数据派生，不硬编码。
 
-## 10. 当前状态（更新于 R1 收尾）
-- 已完成：工程骨架、构建文件、Manifest/资源/图标、数据层、加密与备份编解码、规则模型+校验器、选择器工厂、启发式打分器、注入 JS、iOS 组件库、三个页面、生物识别锁、5 个 JVM 测试类。
-- 进行中：首次 `assembleDebug` + `testDebugUnitTest` 跑通与纠错。
-- 待办：README、CI（build.yml/release.yml）、git init 与首次提交；随后 R2（BrowserSession/Cookie 导入/深链回跳/规则三入口/签到执行）→ R3（启发式接入/规则库/代理/批量/热力图）→ R4（WorkManager 定时/通知/备份 UI/双站验收）。
+## 10. 当前状态（更新于 R4 收尾，2026-12-01）
+
+- **R1 骨架**：完成。三 Tab、Room、Keystore 加密、生物识别、iOS 组件库、CI。
+- **R2 单站闭环**：完成。内置 WebView 登录与 Cookie 加密入库、Firefox/Custom Tabs 跳转 + 深链 `checkinbox://auth` 回跳（`AuthDeepLink` 纯 JVM 解析、`FirefoxLauncher.callbackUrl` 供站点/用户手动跳转）、规则三入口（录制/表单/JSON）、单站签到执行。
+- **R3 自动化**：完成。规则库页（编辑/复制 JSON/删除/整包导出导入/粘贴导入/按域名自动建站）、84 天热力图与统计指标、多站批量签到（顺序执行、可中途停止）、失败重试（仅 FAILED + 瞬时标记，`UNKNOWN` 永不重试）、代理开关（`ProxyApplier`，不支持就明说）、备份 .cbox 导出导入。
+- **R4 打磨**：完成。定时签到（WorkManager 每日对齐整点、改时间即重排、可关闭）、结果通知（汇总，不含 Cookie）、设置页「现在跑一次」、通知权限申请、设计文档回写。
+- **验收数字（2026-12-01 本机真实产物）**：
+  - `:app:compileDebugKotlin` BUILD SUCCESSFUL，无 warning。
+  - `:app:testDebugUnitTest` **62 tests / 0 failures / 0 errors / 0 skipped**。
+  - `:app:assembleDebug` → `app-debug.apk = 19,021,423 字节（≈18.1MB）`。
+  - `:app:assembleRelease`（R8 + shrinkResources）→ `app-release.apk = 2,079,891 字节（≈1.98MB）`，满足 DESIGN §13「release < 15MB」。
+- **未做/待定**：两站真机验收（需用户手机登录态）、每站独立间隔与随机延迟、启发式 L2 在真实站点的命中率调优、规则市场、GitHub 远程推送（仓库尚无 remote）。
 
 ## 11. 裁决记录（避免重走弯路）
 - 不用 GeckoView（AAR ≈238MB，装包 +60~90MB，Kotlin 依赖还可能错配）；登录适配改为「内置 WebView + 可跳系统 Firefox/Custom Tabs + 深链回跳 + 手动 Cookie 导入兜底」。系统 Firefox 的 Cookie 读不到，这是硬边界。
 - 不做纯网页版（跨域读不到 Cookie）；云端 Actions 方案降级为未来扩展。
 - 规则 = 用户可自建优先，内置规则只是便利；规则市场后置。
-- 依赖按首次使用处添加：webkit、work-runtime 尚未进 app/build.gradle.kts，别提前加。
+- 依赖按首次使用处添加：已加 webkit 1.12.1（R2 代理）、browser 1.8.0（R2 Custom Tabs）、work-runtime-ktx 2.9.1（R4 定时）；未用到的别提前加。
+- 定时不用 `AlarmManager`/`SCHEDULE_EXACT_ALARM`：签到不需要秒级精确，WorkManager 更省电也更符合商店规范；Doze 下的几分钟延迟在设置页如实告知。
+- 通知只在批量结束发一条汇总，不做每站一条：既省电也不把站名/消息刷屏。
 
 ## 12. 禁止事项
 - 不要在没跑通编译与单测前声称「完成」；构建后用 `ls -l app/build/outputs/apk/debug/` 与测试报告核对。

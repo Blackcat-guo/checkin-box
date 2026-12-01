@@ -27,5 +27,7 @@ class SettingsStore(private val dao: SettingDao) {
         const val KEY_PROXY_SPEC = "proxy_spec"
         const val KEY_BIOMETRIC_LOCK = "biometric_lock"
         const val KEY_ONBOARDED = "onboarded"
+        const val KEY_SCHEDULE_ENABLED = "schedule_enabled"
+        const val KEY_SCHEDULE_HOUR = "schedule_hour"
     }
 }

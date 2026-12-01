@@ -3,13 +3,18 @@ package com.checkinbox.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import android.Manifest
+import android.os.Build
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +40,8 @@ import com.checkinbox.BuildConfig
 import com.checkinbox.backup.BackupFiles
 import com.checkinbox.backup.BackupService
 import com.checkinbox.data.SettingsStore
+import com.checkinbox.notify.CheckinNotifier
+import com.checkinbox.work.CheckinScheduler
 import com.checkinbox.ui.components.IosDivider
 import com.checkinbox.ui.components.IosRow
 import com.checkinbox.ui.components.IosSwitch
@@ -64,6 +71,12 @@ fun SettingsScreen(
         .collectAsStateWithLifecycle(initialValue = false)
     val proxySpec by settings.observeString(SettingsStore.KEY_PROXY_SPEC)
         .collectAsStateWithLifecycle(initialValue = "")
+    val scheduleEnabled by settings.observeBoolean(SettingsStore.KEY_SCHEDULE_ENABLED)
+        .collectAsStateWithLifecycle(initialValue = false)
+    val scheduleHourRaw by settings.observeString(SettingsStore.KEY_SCHEDULE_HOUR, "9")
+        .collectAsStateWithLifecycle(initialValue = "9")
+    val scheduleHour = scheduleHourRaw.toIntOrNull() ?: 9
+    var editingHour by remember { mutableStateOf(false) }
     var editingProxy by remember { mutableStateOf(false) }
     var passwordDialog by remember { mutableStateOf<BackupAction?>(null) }
     var pendingExport by remember { mutableStateOf<CharArray?>(null) }
@@ -88,6 +101,13 @@ fun SettingsScreen(
                 onFailure = { "导出失败：${it.message ?: "未知错误"}" }
             )
         }
+    }
+
+    // Android 13+ 需要运行时通知权限，否则定时签到跑完也没人看得见结果。
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) notice = "没有通知权限，签到仍会执行，但看不到结果通知"
     }
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -161,6 +181,60 @@ fun SettingsScreen(
             )
         }
 
+        SectionHeader("自动化")
+        SectionCard {
+            IosRow(
+                title = "每日定时签到",
+                subtitle = if (scheduleEnabled) {
+                    "每天 " + scheduleHour.toString().padStart(2, '0') + ":00 自动签到全部启用站点"
+                } else {
+                    "关闭时只在手动点击时签到"
+                },
+                trailing = {
+                    IosSwitch(scheduleEnabled) { enabled ->
+                        if (enabled && Build.VERSION.SDK_INT >= 33 && !CheckinNotifier.canPost(context)) {
+                            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        scope.launch {
+                            settings.putBoolean(SettingsStore.KEY_SCHEDULE_ENABLED, enabled)
+                            if (enabled) {
+                                CheckinScheduler.schedule(context, scheduleHour)
+                            } else {
+                                CheckinScheduler.cancel(context)
+                            }
+                        }
+                    }
+                },
+                onClick = { editingHour = true },
+                leading = null
+            )
+            IosDivider()
+            IosRow(
+                title = "执行时间",
+                subtitle = "到点后系统可能延迟几分钟执行（省电策略）",
+                trailing = {
+                    Text(
+                        scheduleHour.toString().padStart(2, '0') + ":00",
+                        fontSize = 15.sp,
+                        color = palette.secondary
+                    )
+                },
+                onClick = { editingHour = true }
+            )
+            IosDivider()
+            IosRow(
+                title = "现在跑一次",
+                subtitle = "后台立即批量签到一次，不改变定时设置",
+                onClick = {
+                    if (!CheckinNotifier.canPost(context) && Build.VERSION.SDK_INT >= 33) {
+                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    CheckinScheduler.runNow(context)
+                    notice = "已在后台开始签到，完成后会发通知"
+                }
+            )
+        }
+
         SectionHeader("规则")
         SectionCard {
             IosRow(
@@ -184,6 +258,20 @@ fun SettingsScreen(
         }
 
         Spacer(Modifier.height(28.dp))
+    }
+
+    if (editingHour) {
+        HourPickerDialog(
+            initial = scheduleHour,
+            onDismiss = { editingHour = false },
+            onConfirm = { hour ->
+                editingHour = false
+                scope.launch {
+                    settings.putString(SettingsStore.KEY_SCHEDULE_HOUR, hour.toString())
+                    if (scheduleEnabled) CheckinScheduler.schedule(context, hour)
+                }
+            }
+        )
     }
 
     if (editingProxy) {
@@ -301,6 +389,50 @@ private fun NoticeDialog(message: String, onDismiss: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text("好", color = IosColors.Blue) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HourPickerDialog(initial: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
+    val palette = iosPalette()
+    var selected by remember { mutableStateOf(initial) }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(palette.card, RoundedCornerShape(16.dp))
+                .padding(20.dp)
+        ) {
+            Text("每天几点签到", fontSize = 20.sp, color = palette.text)
+            Spacer(Modifier.height(12.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                for (hour in 0..23) {
+                    val label = hour.toString().padStart(2, '0') + ":00"
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { selected = hour }
+                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(label, fontSize = 16.sp, color = palette.text)
+                        if (selected == hour) {
+                            Text("✓", fontSize = 16.sp, color = IosColors.Blue)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("取消", color = IosColors.Blue) }
+                TextButton(onClick = { onConfirm(selected) }) { Text("保存", color = IosColors.Blue) }
             }
         }
     }

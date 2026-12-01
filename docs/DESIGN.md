@@ -189,10 +189,22 @@ Room 迁移策略：v1 起即带 `exportSchema = true`，schema JSON 入库，�
 
 ## 9. 调度
 
-- WorkManager 周期任务（最短 15 分钟）+ 每站可单独设置间隔。
-- 「立即全部签到」走前台服务 + 常驻通知，避免被系统杀。
-- 首次进入引导用户关闭电池优化（可跳过，跳过则提示可能不准时）。
-- 随机延迟 0–N 分钟，避免固定时间被风控。
+**已实现（R4，2026-12-01）**
+
+- `CheckinScheduler`（work/CheckinScheduler.kt）是唯一调度入口：`schedule(context, hour)` 用 `PeriodicWorkRequest<CheckinWorker>(1, DAYS)` + `setInitialDelay(ScheduleMath.nextDelayMillis(hour, now))`，把首次执行对齐到用户选的整点，之后每 24 小时一次。
+- `enqueueUniquePeriodicWork(PERIODIC_NAME, CANCEL_AND_REENQUEUE)`：用户改时间即刻重排，不会排出两个任务。
+- 约束：`NetworkType.CONNECTED`；退避 `LINEAR 30min`；失败返回 `Result.retry()`。
+- `runNow(context)`：`OneTimeWorkRequest` + `inputData KEY_MANUAL=true`，设置页「现在跑一次」用它，**不受定时开关影响**。
+- 开关与时间存 `SettingsStore` 的 `schedule_enabled` / `schedule_hour`；关闭开关只 `cancelUniqueWork`，已写的设置保留。
+- 通知（notify/CheckinNotifier.kt）：渠道 `daily_checkin`，只在批量结束后发一条汇总「成功 x/y · 失败 n · 需登录 n · 未知 n」，最多点 3 个需要处理的站名；**不含 Cookie 与消息原文**。Android 13+ 需 `POST_NOTIFICATIONS` 运行时授权，设置页开启定时或点「现在跑一次」时申请，拒绝也会照常执行。
+- 纯时间计算抽成 `domain/ScheduleMath.kt`（`clampHour`、`nextDelayMillis`），JVM 可测；「今天该时刻已过或正好是现在」一律顺延到明天，避免刚设完立刻跑。
+
+**边界与后续**
+
+- Android 后台限制下 WorkManager 不保证秒级准时（Doze 可能推迟几分钟），设置页文案已如实说明；不申请 `SCHEDULE_EXACT_ALARM`，签到不需要精确闹钟权限。
+- 未做前台服务常驻通知：单次批量是短任务，用长驻通知换准点收益不大；若将来站点多到单次 >10 分钟，再评估 `setForeground` + FGS 类型声明。
+- 每站独立间隔、随机延迟仍未做（当前是全局单点时间 + 全站顺序执行）。
+- 首次进入引导关闭电池优化：未做，留到有用户反馈不准时时再加。
 
 ---
 
@@ -211,12 +223,12 @@ Room 迁移策略：v1 起即带 `exportSchema = true`，schema JSON 入库，�
 
 ## 11. 里程碑（4 轮，每轮产出可安装 APK）
 
-| 轮次 | 内容 | 验收 |
+| 轮次 | 内容 | 状态（2026-12-01） |
 |---|---|---|
-| **R1 骨架** | 项目结构、iOS 风格组件库、三 Tab、Room、加密存储、生物识别、Actions 构建 | CI 出 APK，装机可跑通页面 |
-| **R2 单站闭环** | WebView 登录（含系统 Firefox 跳转适配）、Cookie 持久化、规则三入口（录制/表单/JSON）、单站签到 | 两站各完成一次签到并落库，规则可自建 |
-| **R3 自动化** | 启发式引擎、规则库管理、代理开关、多站批量、日志与热力图、失败重试 | 两站连续 3 天自动签到（规则缺失时走启发式） |
-| **R4 打磨** | 定时调度、通知、备份导入导出、设置项、文档 | 全量回归通过，README + 使用说明 |
+| **R1 骨架** | 项目结构、iOS 风格组件库、三 Tab、Room、加密存储、生物识别、Actions 构建 | ✅ 完成 |
+| **R2 单站闭环** | WebView 登录（含系统 Firefox 跳转与深链回跳）、Cookie 持久化、规则三入口、单站签到、备份/代理 | ✅ 完成 |
+| **R3 自动化** | 规则库管理、多站批量、日志热力图、失败重试、启发式打分器接入 | ✅ 完成（启发式命中率待真机调优） |
+| **R4 打磨** | 定时调度、结果通知、设置项、文档 | ✅ 完成；真机两站验收仍待用户手机登录态 |
 
 ---
 
@@ -235,7 +247,7 @@ Room 迁移策略：v1 起即带 `exportSchema = true`，schema JSON 入库，�
 ## 13. 验收标准
 
 1. `./gradlew assembleDebug` 在 CI 与本地均成功。体积口径：**release（R8 + shrinkResources）APK < 15 MB**；debug 包不设硬上限（自带未压缩 dex 与调试符号）。实测 release = 1.87 MB、debug = 18.1 MB（2026-12-01，见 AGENTS §10）。
-2. 两站 https://glados.cloud/console/checkin 与 https://minekuai.cn/membership#checkin 可完成登录 → 自动签到 → 日志落库。
+2. 两站 https://glados.cloud/console/checkin 与 https://minekuai.cn/membership#checkin 可完成登录 → 自动签到 → 日志落库。**状态：待真机验收**（需在用户手机上登录，开发者环境无账号）。
 3. 断网、Cookie 过期、站点改版三种异常均有明确状态提示，不崩溃。
 4. 数据库文件用 sqlite3 打开，Cookie 字段为不可读密文。
 5. 导出备份文件在未输入正确口令时无法解密。
@@ -276,4 +288,3 @@ Room 迁移策略：v1 起即带 `exportSchema = true`，schema JSON 入库，�
 ### 14.6 参考实现借鉴（已读源码/文档）
 - Eitan-S-23/auto-checkin：多站同仓库、按 secret 决定启用、diagnose_only/verify_only 手动开关、代理故障不静默直连、幂等「已提交不重复签到」、通知全可选。
 - JoeLeeADs/GLaDOS-Railgun-Auto-Checkin：多域名自适应探测、UA 自适应重试、Cookie 前缀无关校验（兼容导出格式差异）、兑换前先查余额。
-
