@@ -1,6 +1,7 @@
 package com.checkinbox
 
 import android.app.Application
+import com.checkinbox.backup.BackupService
 import com.checkinbox.data.CheckinDatabase
 import com.checkinbox.data.SettingsStore
 import com.checkinbox.domain.RuleRepository
@@ -15,6 +16,8 @@ class CheckinBoxApp : Application() {
         private set
     lateinit var ruleRepository: RuleRepository
         private set
+    lateinit var backupService: BackupService
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -22,5 +25,6 @@ class CheckinBoxApp : Application() {
         settings = SettingsStore(db.settingDao())
         cookieCipher = CookieCipher()
         ruleRepository = RuleRepository(db.siteDao())
+        backupService = BackupService(db.siteDao(), db.accountDao(), cookieCipher)
     }
 }

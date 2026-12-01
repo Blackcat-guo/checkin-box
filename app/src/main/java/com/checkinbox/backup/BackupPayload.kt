@@ -1,0 +1,82 @@
+package com.checkinbox.backup
+
+import com.checkinbox.data.Account
+import com.checkinbox.data.Site
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * 备份的明文结构（.cbox 里装的是它序列化后再加密的字节）。
+ * Cookie 在这里是**明文**——所以整份 payload 必须先过 BackupCodec 才能落盘，
+ * 绝不允许把 json 直接写到外部存储。
+ */
+@Serializable
+data class BackupPayload(
+    val schema: Int = SCHEMA,
+    val exportedAt: Long = System.currentTimeMillis(),
+    val appVersion: String = "",
+    val sites: List<BackupSite> = emptyList(),
+    val accounts: List<BackupAccount> = emptyList()
+) {
+    companion object {
+        const val SCHEMA = 1
+        private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
+
+        fun encode(payload: BackupPayload): ByteArray =
+            json.encodeToString(serializer(), payload).toByteArray(Charsets.UTF_8)
+
+        fun decode(bytes: ByteArray): BackupPayload =
+            json.decodeFromString(serializer(), String(bytes, Charsets.UTF_8))
+    }
+}
+
+@Serializable
+data class BackupSite(
+    val id: Long,
+    val name: String,
+    val url: String,
+    val iconUrl: String? = null,
+    val groupName: String = "",
+    val enabled: Boolean = true,
+    val sortOrder: Int = 0,
+    val intervalMinutes: Int = 1440,
+    val ruleJson: String? = null,
+    val createdAt: Long = 0
+)
+
+/** 备份里的账号：cookie 是明文，只有整包加密后才安全。 */
+@Serializable
+data class BackupAccount(
+    val siteId: Long,
+    val label: String,
+    val enabled: Boolean = true,
+    val cookie: String? = null,
+    val userAgent: String? = null,
+    val lastCheckinAt: Long? = null,
+    val streakDays: Int = 0,
+    val totalCount: Int = 0
+)
+
+fun Site.toBackupSite(): BackupSite = BackupSite(
+    id = id,
+    name = name,
+    url = url,
+    iconUrl = iconUrl,
+    groupName = groupName,
+    enabled = enabled,
+    sortOrder = sortOrder,
+    intervalMinutes = intervalMinutes,
+    ruleJson = ruleJson,
+    createdAt = createdAt
+)
+
+fun Account.toBackupAccount(cookie: String?): BackupAccount = BackupAccount(
+    siteId = siteId,
+    label = label,
+    enabled = enabled,
+    cookie = cookie,
+    userAgent = userAgent,
+    lastCheckinAt = lastCheckinAt,
+    streakDays = streakDays,
+    totalCount = totalCount
+)

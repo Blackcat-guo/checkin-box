@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -89,7 +89,7 @@ fun BrowserScreen(
             IconButtonTint(Icons.Rounded.Refresh) {
                 scope.launch { browser.load(browser.currentUrl() ?: site.url) }
             }
-            IconButtonTint(Icons.Rounded.OpenInNew) {
+            IconButtonTint(Icons.AutoMirrored.Rounded.ExitToApp) {
                 onOpenInFirefox(browser.currentUrl() ?: site.url)
             }
             IconButtonTint(Icons.Rounded.Close, onClose)

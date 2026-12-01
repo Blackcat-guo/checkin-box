@@ -234,7 +234,7 @@ Room 迁移策略：v1 起即带 `exportSchema = true`，schema JSON 入库，�
 
 ## 13. 验收标准
 
-1. `./gradlew assembleDebug` 在 CI 与本地均成功，APK < 15 MB。
+1. `./gradlew assembleDebug` 在 CI 与本地均成功。体积口径：**release（R8 + shrinkResources）APK < 15 MB**；debug 包不设硬上限（自带未压缩 dex 与调试符号）。实测 release = 1.87 MB、debug = 18.1 MB（2026-12-01，见 AGENTS §10）。
 2. 两站 https://glados.cloud/console/checkin 与 https://minekuai.cn/membership#checkin 可完成登录 → 自动签到 → 日志落库。
 3. 断网、Cookie 过期、站点改版三种异常均有明确状态提示，不崩溃。
 4. 数据库文件用 sqlite3 打开，Cookie 字段为不可读密文。

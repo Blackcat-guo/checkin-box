@@ -1,0 +1,82 @@
+package com.checkinbox.backup
+
+import com.checkinbox.data.Account
+import com.checkinbox.data.Site
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BackupPayloadTest {
+
+    @Test
+    fun payload_round_trip_keeps_sites_and_accounts() {
+        val payload = BackupPayload(
+            appVersion = "0.1.0",
+            sites = listOf(
+                BackupSite(id = 1, name = "GLaDOS", url = "https://glados.cloud/console/checkin", ruleJson = null),
+                BackupSite(id = 2, name = "Minekuai", url = "https://minekuai.cn/membership#checkin", ruleJson = "{}")
+            ),
+            accounts = listOf(
+                BackupAccount(siteId = 1, label = "主号", cookie = "a=b; c=d"),
+                BackupAccount(siteId = 2, label = "小号", cookie = null)
+            )
+        )
+        val decoded = BackupPayload.decode(BackupPayload.encode(payload))
+        assertEquals(BackupPayload.SCHEMA, decoded.schema)
+        assertEquals(2, decoded.sites.size)
+        assertEquals("GLaDOS", decoded.sites[0].name)
+        assertEquals("{}", decoded.sites[1].ruleJson)
+        assertEquals(2, decoded.accounts.size)
+        assertEquals("a=b; c=d", decoded.accounts[0].cookie)
+        assertNull(decoded.accounts[1].cookie)
+    }
+
+    @Test
+    fun unknown_fields_are_ignored_for_forward_compat() {
+        val raw = """{"schema":1,"sites":[],"accounts":[],"futureField":123}""".toByteArray()
+        val decoded = BackupPayload.decode(raw)
+        assertEquals(BackupPayload.SCHEMA, decoded.schema)
+        assertTrue(decoded.sites.isEmpty())
+    }
+
+    @Test
+    fun site_mapping_drops_runtime_fields() {
+        val site = Site(
+            id = 7,
+            name = "站点",
+            url = "https://example.com",
+            lastRunAt = 123L,
+            lastStatus = "SUCCESS"
+        )
+        val backup = site.toBackupSite()
+        assertEquals(7L, backup.id)
+        assertEquals("https://example.com", backup.url)
+    }
+
+    @Test
+    fun account_mapping_takes_plaintext_cookie() {
+        val account = Account(id = 3, siteId = 7, label = "默认", streakDays = 5, totalCount = 12)
+        val backup = account.toBackupAccount("sid=xyz")
+        assertEquals(7L, backup.siteId)
+        assertEquals("sid=xyz", backup.cookie)
+        assertEquals(5, backup.streakDays)
+        assertEquals(12, backup.totalCount)
+    }
+
+    @Test
+    fun encrypted_blob_carries_the_payload() {
+        val payload = BackupPayload(
+            sites = listOf(BackupSite(id = 1, name = "S", url = "https://s.example"))
+        )
+        val blob = BackupCodec.encode(
+            BackupPayload.encode(payload),
+            "longpassword".toCharArray()
+        )
+        val decoded = BackupPayload.decode(
+            BackupCodec.decode(blob, "longpassword".toCharArray())
+        )
+        assertEquals(1, decoded.sites.size)
+        assertEquals("S", decoded.sites[0].name)
+    }
+}

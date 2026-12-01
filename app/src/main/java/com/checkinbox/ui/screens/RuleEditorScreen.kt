@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBackIosNew
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -127,7 +127,7 @@ fun RuleEditorScreen(site: Site, ruleRepository: RuleRepository, onBack: () -> U
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                Icons.Rounded.ArrowBackIosNew,
+                Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                 contentDescription = "返回",
                 tint = IosColors.Blue,
                 modifier = Modifier.size(20.dp).clickable { onBack() }.padding(start = 8.dp)

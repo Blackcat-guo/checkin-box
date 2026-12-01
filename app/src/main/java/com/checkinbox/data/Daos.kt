@@ -16,6 +16,9 @@ interface SiteDao {
     @Query("SELECT * FROM sites WHERE id = :id")
     suspend fun byId(id: Long): Site?
 
+    @Query("SELECT * FROM sites ORDER BY sortOrder ASC, id ASC")
+    suspend fun all(): List<Site>
+
     @Insert
     suspend fun insert(site: Site): Long
 
@@ -33,6 +36,9 @@ interface AccountDao {
 
     @Query("SELECT * FROM accounts WHERE siteId = :siteId ORDER BY id ASC")
     suspend fun bySite(siteId: Long): List<Account>
+
+    @Query("SELECT * FROM accounts ORDER BY id ASC")
+    suspend fun all(): List<Account>
 
     @Insert
     suspend fun insert(account: Account): Long

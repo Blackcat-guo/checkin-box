@@ -20,7 +20,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowBackIosNew
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -83,6 +83,7 @@ fun SiteDetailScreen(
     logDao: LogDao,
     ruleRepository: RuleRepository,
     cookieCipher: CookieCipher,
+    autoLogin: Boolean = false,
     onBack: () -> Unit
 ) {
     val sites by siteDao.observeAll().collectAsStateWithLifecycle(emptyList())
@@ -108,6 +109,14 @@ fun SiteDetailScreen(
     var pendingDeleteSite by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) { onDispose { browser.destroy() } }
+
+    // 从 checkinbox://auth 深链回来时直接开内置浏览器补登录（Firefox 的 Cookie 读不到）。
+    LaunchedEffect(autoLogin) {
+        if (autoLogin) {
+            recording = false
+            showBrowser = true
+        }
+    }
 
     if (showBrowser) {
         BrowserScreen(
@@ -142,7 +151,7 @@ fun SiteDetailScreen(
                     showRuleEditor = true
                 }
             },
-            onOpenInFirefox = { url -> openInFirefox(context, url) }
+            onOpenInFirefox = { url -> openInFirefox(context, url, site.id) }
         )
         return
     }
@@ -167,7 +176,7 @@ fun SiteDetailScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                Icons.Rounded.ArrowBackIosNew,
+                Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                 contentDescription = "返回",
                 tint = IosColors.Blue,
                 modifier = Modifier.size(20.dp).clickable { onBack() }.padding(start = 8.dp)
@@ -225,7 +234,7 @@ fun SiteDetailScreen(
                 IosRow(
                     title = "用 Firefox 打开",
                     subtitle = "跳转系统浏览器完成验证码或第三方登录",
-                    onClick = { openInFirefox(context, site.url) }
+                    onClick = { openInFirefox(context, site.url, site.id) }
                 )
             }
 
@@ -433,8 +442,7 @@ fun hostOf(url: String): String = runCatching {
 private fun formatTime(ts: Long): String =
     SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ts))
 
-private fun openInFirefox(context: android.content.Context, url: String) {
-    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
-        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }
+private fun openInFirefox(context: android.content.Context, url: String, siteId: Long) {
+    // 优先跳系统 Firefox，其次 Custom Tabs，最后退回 ACTION_VIEW（见 FirefoxLauncher）。
+    com.checkinbox.webview.FirefoxLauncher.openLogin(context, url, siteId)
 }

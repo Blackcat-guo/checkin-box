@@ -1,5 +1,6 @@
 package com.checkinbox
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -23,13 +24,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -46,6 +48,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.checkinbox.data.SettingsStore
+import com.checkinbox.domain.AuthDeepLink
 import com.checkinbox.ui.components.PrimaryButton
 import com.checkinbox.ui.screens.LogsScreen
 import com.checkinbox.ui.screens.SiteDetailScreen
@@ -61,6 +64,9 @@ class MainActivity : FragmentActivity() {
     private lateinit var app: CheckinBoxApp
     private val locked = mutableStateOf(false)
 
+    /** 深链 checkinbox://auth 带回来的目标站点；由 Compose 侧消费后清空。 */
+    private val authRequest = mutableStateOf<AuthDeepLink.Request?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -75,16 +81,35 @@ class MainActivity : FragmentActivity() {
             locked.value = enabled && canAuth
         }
 
+        handleAuthIntent(intent)
+
         setContent {
             CheckinBoxTheme {
                 val isLocked by locked
                 if (isLocked) {
                     LockScreen(onUnlock = { requestUnlock() })
                 } else {
-                    MainTabs(app)
+                    val request by authRequest
+                    MainTabs(app, request) { authRequest.value = null }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAuthIntent(intent)
+    }
+
+    /**
+     * 解析 checkinbox://auth?site=<站点 id>&url=<站点网址>。
+     * 系统 Firefox 的 Cookie 读不到（硬边界），所以回跳的语义是"回到 App 并在内置浏览器里补一次登录"，
+     * 不是"把 Firefox 的登录态搬过来"。
+     */
+    private fun handleAuthIntent(intent: Intent?) {
+        val request = AuthDeepLink.parse(intent?.data?.toString()) ?: return
+        authRequest.value = request
     }
 
     private fun requestUnlock() {
@@ -113,11 +138,30 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-private fun MainTabs(app: CheckinBoxApp) {
+private fun MainTabs(
+    app: CheckinBoxApp,
+    authRequest: AuthDeepLink.Request?,
+    onAuthConsumed: () -> Unit
+) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     // -1 表示不在详情页；用 Long 哨兵值是为了能直接进 rememberSaveable。
     var detailSiteId by rememberSaveable { mutableLongStateOf(-1L) }
+    // 深链回跳后是否直接打开内置浏览器补登录。
+    var autoLogin by rememberSaveable { mutableStateOf(false) }
     val palette = iosPalette()
+
+    LaunchedEffect(authRequest) {
+        val request = authRequest ?: return@LaunchedEffect
+        val resolved = request.siteId ?: request.siteUrl?.let { url ->
+            app.db.siteDao().all().firstOrNull { it.url.trim().equals(url.trim(), ignoreCase = true) }?.id
+        }
+        if (resolved != null) {
+            detailSiteId = resolved
+            autoLogin = true
+            tab = 0
+        }
+        onAuthConsumed()
+    }
 
     if (detailSiteId >= 0L) {
         BackHandler { detailSiteId = -1L }
@@ -128,7 +172,8 @@ private fun MainTabs(app: CheckinBoxApp) {
             logDao = app.db.logDao(),
             ruleRepository = app.ruleRepository,
             cookieCipher = app.cookieCipher,
-            onBack = { detailSiteId = -1L }
+            autoLogin = autoLogin,
+            onBack = { detailSiteId = -1L; autoLogin = false }
         )
         return
     }
@@ -139,9 +184,9 @@ private fun MainTabs(app: CheckinBoxApp) {
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (tab) {
-                0 -> SitesScreen(app.db.siteDao(), onOpenSite = { detailSiteId = it })
+                0 -> SitesScreen(app.db.siteDao(), onOpenSite = { detailSiteId = it; autoLogin = false })
                 1 -> LogsScreen(app.db.logDao(), app.db.siteDao())
-                else -> SettingsScreen(app.settings)
+                else -> SettingsScreen(app.settings, app.backupService)
             }
         }
     }
@@ -152,7 +197,7 @@ private fun IosTabBar(selected: Int, onSelect: (Int) -> Unit) {
     val palette = iosPalette()
     val items = listOf(
         Triple("站点", Icons.Rounded.CheckCircle, 0),
-        Triple("记录", Icons.Rounded.History, 1),
+        Triple("记录", Icons.Rounded.DateRange, 1),
         Triple("设置", Icons.Rounded.Settings, 2)
     )
     Column(Modifier.background(palette.card)) {
