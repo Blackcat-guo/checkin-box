@@ -1,6 +1,7 @@
 package com.checkinbox
 
 import android.os.Bundle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
@@ -31,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -46,6 +48,7 @@ import androidx.lifecycle.lifecycleScope
 import com.checkinbox.data.SettingsStore
 import com.checkinbox.ui.components.PrimaryButton
 import com.checkinbox.ui.screens.LogsScreen
+import com.checkinbox.ui.screens.SiteDetailScreen
 import com.checkinbox.ui.screens.SettingsScreen
 import com.checkinbox.ui.screens.SitesScreen
 import com.checkinbox.ui.theme.CheckinBoxTheme
@@ -112,14 +115,31 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun MainTabs(app: CheckinBoxApp) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    // -1 表示不在详情页；用 Long 哨兵值是为了能直接进 rememberSaveable。
+    var detailSiteId by rememberSaveable { mutableLongStateOf(-1L) }
     val palette = iosPalette()
+
+    if (detailSiteId >= 0L) {
+        BackHandler { detailSiteId = -1L }
+        SiteDetailScreen(
+            siteId = detailSiteId,
+            siteDao = app.db.siteDao(),
+            accountDao = app.db.accountDao(),
+            logDao = app.db.logDao(),
+            ruleRepository = app.ruleRepository,
+            cookieCipher = app.cookieCipher,
+            onBack = { detailSiteId = -1L }
+        )
+        return
+    }
+
     Scaffold(
         containerColor = palette.background,
         bottomBar = { IosTabBar(tab) { tab = it } }
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (tab) {
-                0 -> SitesScreen(app.db.siteDao())
+                0 -> SitesScreen(app.db.siteDao(), onOpenSite = { detailSiteId = it })
                 1 -> LogsScreen(app.db.logDao(), app.db.siteDao())
                 else -> SettingsScreen(app.settings)
             }

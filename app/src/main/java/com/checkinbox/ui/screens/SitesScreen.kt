@@ -51,11 +51,14 @@ import com.checkinbox.ui.theme.iosPalette
 import kotlinx.coroutines.launch
 
 @Composable
-fun SitesScreen(siteDao: SiteDao, modifier: Modifier = Modifier) {
+fun SitesScreen(
+    siteDao: SiteDao,
+    onOpenSite: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val sites by siteDao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
     val scope = rememberCoroutineScope()
     var showAdd by remember { mutableStateOf(false) }
-    var pendingDelete by remember { mutableStateOf<Site?>(null) }
     val palette = iosPalette()
 
     Column(modifier.fillMaxSize().statusBarsPadding()) {
@@ -107,7 +110,7 @@ fun SitesScreen(siteDao: SiteDao, modifier: Modifier = Modifier) {
                                         }
                                     }
                                 },
-                                onClick = { pendingDelete = site }
+                                onClick = { onOpenSite(site.id) }
                             )
                             if (index != sites.lastIndex) IosDivider()
                         }
@@ -130,20 +133,6 @@ fun SitesScreen(siteDao: SiteDao, modifier: Modifier = Modifier) {
         )
     }
 
-    pendingDelete?.let { site ->
-        ConfirmDialog(
-            title = "删除「" + site.name + "」？",
-            message = "站点下的账号、Cookie 与签到记录会一并删除，无法恢复。",
-            confirmText = "删除",
-            onDismiss = { pendingDelete = null },
-            onConfirm = {
-                scope.launch {
-                    siteDao.delete(site)
-                    pendingDelete = null
-                }
-            }
-        )
-    }
 }
 
 @Composable

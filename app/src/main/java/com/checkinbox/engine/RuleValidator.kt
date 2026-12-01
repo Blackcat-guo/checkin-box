@@ -27,7 +27,6 @@ object RuleValidator {
     fun validate(raw: String): RuleValidation {
         if (raw.isBlank()) return invalid("json", "规则内容为空")
         val lower = raw.lowercase()
-        forbiddenKeys.firstOrNull { lower.contains("\"\"" + "\"") }?.let { }
         forbiddenKeys.firstOrNull { lower.contains("\"" + it + "\"") }?.let {
             return invalid("json", "规则里不允许保存 " + it + "，请把它留在账号设置里")
         }

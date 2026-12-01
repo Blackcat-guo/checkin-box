@@ -1,0 +1,146 @@
+package com.checkinbox.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.checkinbox.data.Site
+import com.checkinbox.ui.theme.IosColors
+import com.checkinbox.ui.theme.iosPalette
+import com.checkinbox.webview.BrowserController
+import kotlinx.coroutines.launch
+
+/**
+ * 站点详情里的浏览器：登录、录制规则都在这里完成。
+ * 底部一条工具栏承载"刷新 / 用 Firefox 打开 / 完成"，不做地址栏（避免误跳出签到站点）。
+ */
+@Composable
+fun BrowserScreen(
+    site: Site,
+    recording: Boolean,
+    onClose: () -> Unit,
+    onPicked: (String, String) -> Unit,
+    onOpenInFirefox: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val browser = remember { BrowserController(context) }
+    val palette = iosPalette()
+    var title by remember { mutableStateOf(site.name) }
+
+    DisposableEffect(Unit) {
+        if (recording) browser.installPicker { selector, text -> onPicked(selector, text) }
+        onDispose { browser.destroy() }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        browser.load(site.url)
+        if (recording) browser.startPicker()
+    }
+
+    BackHandler { onClose() }
+
+    Column(Modifier.fillMaxSize().background(palette.background)) {
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (recording) "录制规则 · 点选签到按钮" else "登录 " + site.name,
+                modifier = Modifier.weight(1f),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.text,
+                maxLines = 1
+            )
+            IconButtonTint(Icons.Rounded.Refresh) {
+                scope.launch { browser.load(browser.currentUrl() ?: site.url) }
+            }
+            IconButtonTint(Icons.Rounded.OpenInNew) {
+                onOpenInFirefox(browser.currentUrl() ?: site.url)
+            }
+            IconButtonTint(Icons.Rounded.Close, onClose)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(factory = { browser.webView }, modifier = Modifier.fillMaxSize())
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(palette.card)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Text(
+                if (recording) "在页面上点一下签到按钮，会自动生成选择器" else "登录完成后点「完成」，Cookie 会加密保存在本机",
+                fontSize = 12.sp,
+                color = palette.secondary
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .background(palette.separator.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                        .clickableNoRipple { onOpenInFirefox(browser.currentUrl() ?: site.url) },
+                    contentAlignment = Alignment.Center
+                ) { Text("用 Firefox 打开", color = IosColors.Blue, fontSize = 15.sp) }
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .background(IosColors.Blue, RoundedCornerShape(12.dp))
+                        .clickableNoRipple { scope.launch { browser.flushCookies(); onClose() } },
+                    contentAlignment = Alignment.Center
+                ) { Text("完成", color = androidx.compose.ui.graphics.Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconButtonTint(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    TextButton(onClick = onClick, modifier = Modifier.width(44.dp)) {
+        Icon(icon, contentDescription = null, tint = IosColors.Blue)
+    }
+}
+
+private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
+    this.clickable(onClick = onClick)
