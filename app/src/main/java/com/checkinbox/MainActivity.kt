@@ -50,6 +50,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.checkinbox.data.SettingsStore
+import com.checkinbox.diag.CrashLogger
 import com.checkinbox.domain.AuthDeepLink
 import com.checkinbox.domain.BatchCheckinRunner
 import com.checkinbox.domain.CheckinService
@@ -62,12 +63,27 @@ import com.checkinbox.ui.screens.SitesScreen
 import com.checkinbox.ui.theme.CheckinBoxTheme
 import com.checkinbox.ui.theme.IosColors
 import com.checkinbox.ui.theme.iosPalette
+import com.checkinbox.webview.ProxyPlanGate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
 
+    private companion object {
+        /** 切后台超过这个时长，回前台要重新验证（AGENTS.md §8）。 */
+        const val LOCK_AFTER_BACKGROUND_MS = 3 * 60 * 1000L
+    }
+
     private lateinit var app: CheckinBoxApp
     private val locked = mutableStateOf(false)
+
+    /** 用户在设置里是否开了生物识别锁（关着就不该因为切后台而突然上锁）。 */
+    @Volatile
+    private var biometricLockEnabled = false
+
+    /** 切到后台的时刻；回前台超过 3 分钟就重新上锁（AGENTS.md §8）。 */
+    @Volatile
+    private var backgroundedAt = 0L
 
     /** 深链 checkinbox://auth 带回来的目标站点；由 Compose 侧消费后清空。 */
     private val authRequest = mutableStateOf<AuthDeepLink.Request?>(null)
@@ -80,6 +96,7 @@ class MainActivity : FragmentActivity() {
         // 生物识别默认关：只有用户在设置里打开、且设备可用时才上锁。
         lifecycleScope.launch {
             val enabled = app.settings.getBoolean(SettingsStore.KEY_BIOMETRIC_LOCK)
+            biometricLockEnabled = enabled
             val canAuth = BiometricManager.from(this@MainActivity)
                 .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
                 BiometricManager.BIOMETRIC_SUCCESS
@@ -87,6 +104,10 @@ class MainActivity : FragmentActivity() {
         }
 
         handleAuthIntent(intent)
+
+        // 进 App 先算一次全站代理计划：站点模式改动后不必等到下次加载页面才生效。
+        // 失败不打扰用户（详情页/浏览器加载前都会再 ensure 一次并如实报错）。
+        lifecycleScope.launch(Dispatchers.IO) { ProxyPlanGate.ensure(applicationContext) }
 
         setContent {
             CheckinBoxTheme {
@@ -99,6 +120,21 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (biometricLockEnabled) backgroundedAt = System.currentTimeMillis()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 切后台超过 3 分钟：回前台重新验证一次指纹，避免手机递给别人后直接看到 Cookie。
+        val left = backgroundedAt
+        if (biometricLockEnabled && left > 0L && System.currentTimeMillis() - left > LOCK_AFTER_BACKGROUND_MS) {
+            locked.value = true
+        }
+        backgroundedAt = 0L
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -125,6 +161,11 @@ class MainActivity : FragmentActivity() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     locked.value = false
                 }
+
+                // 用户取消 / 指纹被系统锁定 / 硬件不可用：保持锁屏，绝不因为验证失败就放行。
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    locked.value = true
+                }
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
@@ -135,8 +176,10 @@ class MainActivity : FragmentActivity() {
             .build()
         try {
             prompt.authenticate(info)
-        } catch (_: Exception) {
-            // 指纹弹不出来时不把用户锁在门外。
+        } catch (error: Exception) {
+            // 指纹弹不出来（设备没有可用传感器、被系统禁用等）时不把用户锁在门外，
+            // 但这是「能力失效就放行」，必须留痕，否则等于静默降级掉一把锁。
+            CrashLogger.event("biometric", "生物识别弹不出来，本次放行并记录", error)
             locked.value = false
         }
     }

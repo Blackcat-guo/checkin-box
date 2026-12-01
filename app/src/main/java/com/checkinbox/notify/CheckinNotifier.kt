@@ -10,11 +10,15 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.checkinbox.R
 import com.checkinbox.data.CheckinStatus
+import com.checkinbox.diag.CrashLogger
 import com.checkinbox.domain.BatchItem
 
 /**
  * 定时签到的结果通知。
  * 只报数量与需要处理的站点，绝不把 Cookie、消息原文里的敏感内容贴进通知。
+ *
+ * 通知不是关键路径：任何一步失败都只留证，绝不把异常抛给调用方
+ * （后台 Worker 里抛出去会被吞成 retry，用户只看到"签到没反应"）。
  */
 object CheckinNotifier {
 
@@ -31,30 +35,34 @@ object CheckinNotifier {
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < 26) return
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        manager.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_ID,
-                "定时签到",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply { description = "每日定时签到完成后提醒结果" }
-        )
+        runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    "定时签到",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply { description = "每日定时签到完成后提醒结果" }
+            )
+        }.onFailure { CrashLogger.event("notify", "通知渠道创建失败", it) }
     }
 
     fun post(context: Context, title: String, text: String) {
-        if (!canPost(context)) return
-        ensureChannel(context)
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
-            .build()
-        runCatching { manager.notify(NOTIFICATION_ID, notification) }
+        runCatching {
+            if (!canPost(context)) return
+            ensureChannel(context)
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .build()
+            manager.notify(NOTIFICATION_ID, notification)
+        }.onFailure { CrashLogger.event("notify", "结果通知发送失败", it) }
     }
 
     /** 汇总一次批量结果：成功/已签/失败/需登录/未知分别计数，只点出需要人工处理的站名。 */

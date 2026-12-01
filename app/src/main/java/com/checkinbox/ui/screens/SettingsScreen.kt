@@ -40,6 +40,7 @@ import com.checkinbox.BuildConfig
 import com.checkinbox.backup.BackupFiles
 import com.checkinbox.backup.BackupService
 import com.checkinbox.data.SettingsStore
+import com.checkinbox.diag.CrashLogger
 import com.checkinbox.notify.CheckinNotifier
 import com.checkinbox.work.CheckinScheduler
 import com.checkinbox.ui.components.IosDivider
@@ -177,7 +178,14 @@ fun SettingsScreen(
             IosRow(
                 title = "导入备份",
                 subtitle = "同网址站点会合并，不会重复建站",
-                onClick = { importLauncher.launch(arrayOf("*/*")) }
+                onClick = {
+                    // 没有可用的文件选择器时 launch 会抛 IllegalStateException，不能让它冒到 UI。
+                    runCatching { importLauncher.launch(arrayOf("*/*")) }
+                        .onFailure {
+                            CrashLogger.event("saf", "打开导入文件选择器失败", it)
+                            notice = "无法打开文件选择器：" + (it.message ?: it.javaClass.simpleName)
+                        }
+                }
             )
         }
 
@@ -302,7 +310,13 @@ fun SettingsScreen(
                 when (action) {
                     BackupAction.Export -> {
                         pendingExport = password
-                        exportLauncher.launch(BackupFiles.suggestedName())
+                        runCatching { exportLauncher.launch(BackupFiles.suggestedName()) }
+                            .onFailure {
+                                CrashLogger.event("saf", "打开导出文件选择器失败", it)
+                                pendingExport = null
+                                password.fill('\u0000')
+                                notice = "无法打开保存位置选择器：" + (it.message ?: it.javaClass.simpleName)
+                            }
                     }
                     BackupAction.Import -> {
                         val bytes = pendingImport

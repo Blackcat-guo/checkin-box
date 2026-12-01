@@ -2,11 +2,15 @@ package com.checkinbox.webview
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.checkinbox.diag.CrashLogger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -21,10 +25,17 @@ import kotlin.coroutines.resume
 @SuppressLint("SetJavaScriptEnabled")
 class BrowserController(context: Context) {
 
+    /** 应用级 Context：进程级代理计划要读数据库与全局设置，不能持有 Activity。 */
+    private val appContext: Context = context.applicationContext
+
     val webView: WebView = WebView(context).also { WebViewFactory.configure(it) }
 
     private var pageDone: CompletableDeferred<Unit>? = null
     private var pickHandler: ((String, String) -> Unit)? = null
+
+    /** 渲染进程被系统杀掉后，这个 WebView 实例已经不可用，后续操作直接短路成失败。 */
+    @Volatile
+    private var rendererGone: Boolean = false
 
     init {
         webView.webChromeClient = WebChromeClient()
@@ -32,21 +43,65 @@ class BrowserController(context: Context) {
             override fun onPageFinished(view: WebView?, url: String?) {
                 pageDone?.complete(Unit)
             }
+
+            // 渲染进程被系统回收/崩溃时若返回 false，系统会把整个 App 进程一起杀掉，
+            // 用户看到的就是「没有堆栈的闪退」。返回 true 表示我们接管：这个 WebView
+            // 实例已经废了（后续 load/eval 会立刻失败），但 App 活着。
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                rendererGone = true
+                CrashLogger.event(
+                    "webview",
+                    "渲染进程被回收 didCrash=" + (detail?.didCrash() ?: false) +
+                        " priority=" + (detail?.rendererPriorityAtExit() ?: 0)
+                )
+                pageDone?.complete(Unit)
+                return true
+            }
         }
     }
 
-    suspend fun load(url: String, timeoutMs: Long = 25_000): Boolean = withContext(Dispatchers.Main) {
-        val done = CompletableDeferred<Unit>()
-        pageDone = done
-        webView.loadUrl(url)
-        val ok = withTimeoutOrNull(timeoutMs) { done.await(); true } ?: false
-        pageDone = null
-        ok
+    /** 应用一次进程级代理计划（幂等）：站点级「走代理 / 直连」在加载页面前生效。 */
+    suspend fun ensureProxyPlan(): Boolean = ProxyPlanGate.ensure(appContext).ok
+
+    /**
+     * 加载页面。
+     *
+     * 注意：ProxyController 是**进程级**的（整个 App 一份配置，没有 per-WebView 的 API），
+     * 所以这里不是「给这个 WebView 单独设代理」，而是保证「全部站点汇总出的那一份计划」已经应用。
+     * 计划没变时 applyPlan 不会重复下发，代价只是一次 Room 查询。
+     * WebView 的代理生效是异步的（配置下发完成才有回调），因此必须在 loadUrl 之前等它完成。
+     */
+    suspend fun load(url: String, timeoutMs: Long = 25_000): Boolean {
+        ensureProxyPlan()
+        return withContext(Dispatchers.Main) {
+            val done = CompletableDeferred<Unit>()
+            pageDone = done
+            webView.loadUrl(url)
+            val ok = withTimeoutOrNull(timeoutMs) { done.await(); true } ?: false
+            pageDone = null
+            // 渲染进程被杀时 pageDone 也会被完成，但这不等于页面加载成功。
+            ok && !rendererGone
+        }
     }
 
-    suspend fun eval(script: String): String = withContext(Dispatchers.Main) {
-        suspendCancellableCoroutine { cont ->
-            webView.evaluateJavascript(script) { value -> cont.resume(unquote(value ?: "")) }
+    /**
+     * 执行 JS 并取回结果。
+     *
+     * 加超时是因为 evaluateJavascript 的回调在渲染进程卡住/被杀时永远不会触发，
+     * 调用方会一直挂着（用户看到「点下去没反应」）。超时返回空串，调用方按「没取到」处理。
+     */
+    suspend fun eval(script: String, timeoutMs: Long = 8_000L): String = withContext(Dispatchers.Main) {
+        if (rendererGone) return@withContext ""
+        withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                webView.evaluateJavascript(script) { value ->
+                    // 超时后协程已被取消，此时再 resume 会抛 IllegalStateException。
+                    if (cont.isActive) cont.resume(unquote(value ?: ""))
+                }
+            }
+        } ?: run {
+            CrashLogger.event("webview", "evaluateJavascript 超时（回调未触发）")
+            ""
         }
     }
 
@@ -88,9 +143,16 @@ class BrowserController(context: Context) {
 
     fun destroy() {
         pickHandler = null
-        webView.stopLoading()
-        webView.loadUrl("about:blank")
-        webView.destroy()
+        // WebView 必须在主线程销毁；调用方（例如批量执行）可能从 IO 线程调进来。
+        val work: () -> Unit = {
+            runCatching {
+                webView.stopLoading()
+                webView.loadUrl("about:blank")
+                webView.destroy()
+            }.onFailure { CrashLogger.event("webview", "WebView destroy 失败", it) }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) work()
+        else Handler(Looper.getMainLooper()).post(work)
     }
 
     private fun unquote(raw: String): String {

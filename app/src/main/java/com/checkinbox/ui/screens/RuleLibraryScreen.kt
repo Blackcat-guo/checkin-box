@@ -48,6 +48,8 @@ import com.checkinbox.data.LogDao
 import com.checkinbox.data.SiteStats
 import com.checkinbox.domain.RuleBundle
 import com.checkinbox.domain.RuleRepository
+import com.checkinbox.engine.ClipboardRuleCodec
+import com.checkinbox.engine.FirefoxBookmarkBuilder
 import com.checkinbox.engine.Rule
 import com.checkinbox.engine.RuleValidation
 import com.checkinbox.engine.RuleValidator
@@ -89,6 +91,7 @@ fun RuleLibraryScreen(
     val statsBySite = stats.associateBy { it.siteId }
 
     var showImport by remember { mutableStateOf(false) }
+    var showRecorder by remember { mutableStateOf(false) }
     var actionSite by remember { mutableStateOf<Site?>(null) }
     var pendingDelete by remember { mutableStateOf<Site?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -254,6 +257,30 @@ fun RuleLibraryScreen(
                     onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
                 )
             }
+
+            SectionHeader("用 Firefox 录制")
+            SectionCard {
+                IosRow(
+                    title = "录制规则",
+                    subtitle = "把一段书签代码粘进 Firefox，在页面上点一下签到按钮",
+                    onClick = { showRecorder = true }
+                )
+                IosDivider()
+                IosRow(
+                    title = "从剪贴板导入录制",
+                    subtitle = "识别以 " + ClipboardRuleCodec.PREFIX + " 开头的录制结果",
+                    onClick = {
+                        when (val decoded = ClipboardRuleCodec.decode(clipboard.getText()?.text)) {
+                            is ClipboardRuleCodec.Decoded ->
+                                if (decoded.rule == null) {
+                                    notice = decoded.error
+                                } else {
+                                    pendingImportRules = listOf(decoded.rule)
+                                }
+                        }
+                    }
+                )
+            }
             Spacer(Modifier.height(28.dp))
         }
     }
@@ -295,6 +322,16 @@ fun RuleLibraryScreen(
                     pendingDelete = null
                     notice = "已删除规则"
                 }
+            }
+        )
+    }
+
+    if (showRecorder) {
+        RecordGuideDialog(
+            onDismiss = { showRecorder = false },
+            onCopy = {
+                clipboard.setText(AnnotatedString(FirefoxBookmarkBuilder.bookmarklet()))
+                notice = "书签代码已复制，粘贴到 Firefox 书签的「网址」里"
             }
         )
     }
@@ -437,6 +474,59 @@ private fun PasteImportDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit
                 TextButton(enabled = text.isNotBlank(), onClick = { onConfirm(text) }) {
                     Text("导入", color = if (text.isNotBlank()) IosColors.Blue else IosColors.Gray)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 用 Firefox 录制规则的引导：Firefox 的 Cookie 与页面上下文拿不到（硬边界），
+ * 所以让用户在目标页面里点一下我们自己生成的书签，结果经剪贴板回到这里。
+ * 这段文字与 [FirefoxBookmarkBuilder.steps] 一一对应，不要写成另一套流程。
+ */
+@Composable
+private fun RecordGuideDialog(onDismiss: () -> Unit, onCopy: () -> Unit) {
+    val palette = iosPalette()
+    val code = remember { FirefoxBookmarkBuilder.bookmarklet() }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(palette.card, RoundedCornerShape(16.dp))
+                .padding(20.dp)
+        ) {
+            Text("用 Firefox 录制规则", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "系统 Firefox 里的登录态读不到，所以要用这段书签在页面里点一下，把选择器带回来。",
+                fontSize = 12.sp,
+                color = palette.secondary
+            )
+            Spacer(Modifier.height(12.dp))
+            FirefoxBookmarkBuilder.steps().forEachIndexed { index, step ->
+                Text(
+                    (index + 1).toString() + ". " + step,
+                    fontSize = 13.sp,
+                    color = palette.text,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                code,
+                fontSize = 11.sp,
+                color = palette.secondary,
+                maxLines = 4,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.background, RoundedCornerShape(10.dp))
+                    .padding(10.dp)
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("关闭", color = IosColors.Blue) }
+                TextButton(onClick = onCopy) { Text("复制书签代码", color = IosColors.Blue) }
             }
         }
     }

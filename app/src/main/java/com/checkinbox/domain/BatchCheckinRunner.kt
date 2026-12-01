@@ -1,11 +1,16 @@
 package com.checkinbox.domain
 
 import android.content.Context
+import com.checkinbox.data.CheckinStatus
 import com.checkinbox.data.Site
 import com.checkinbox.data.SiteDao
 import com.checkinbox.engine.CheckinResult
 import com.checkinbox.engine.RetryPolicy
 import com.checkinbox.webview.BrowserController
+import com.checkinbox.webview.ProxyApplier
+import com.checkinbox.webview.ProxyPlanGate
+import com.checkinbox.webview.ProxyRoute
+import com.checkinbox.webview.Route
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -48,11 +53,26 @@ class BatchCheckinRunner(
             return items
         }
 
+        // 代理是**进程级**的一份配置（ProxyController 没有 per-WebView 的 API）：
+        // 整批开始前按「全部站点 + 全局开关」算一次、应用一次（幂等），之后逐站只做判断，
+        // 不再每站切换，也就不会出现中途把别的站点的代理状态改掉的情况。
+        val gate = ProxyPlanGate.ensure(context)
+        val proxySupported = ProxyApplier.isSupported()
+
         val browser = withContext(Dispatchers.Main) { BrowserController(context.applicationContext) }
         try {
             sites.forEachIndexed { index, site ->
                 currentCoroutineContext().ensureActive()
                 onProgress(BatchProgress(index, sites.size, site.name, items.toList()))
+
+                // 该站点的理论走向：需要代理但代理不可用时明确跳过，绝不静默直连。
+                val route = ProxyRoute.resolve(site.proxyMode, gate.enabled, gate.spec, proxySupported)
+                if (route is Route.Unsupported) {
+                    items += BatchItem(site.id, site.name, CheckinStatus.SKIPPED, route.reason)
+                    onProgress(BatchProgress(index + 1, sites.size, null, items.toList()))
+                    return@forEachIndexed
+                }
+
                 val result = checkinWithRetry(site, browser)
                 items += BatchItem(site.id, site.name, result.status, result.message)
                 onProgress(BatchProgress(index + 1, sites.size, null, items.toList()))

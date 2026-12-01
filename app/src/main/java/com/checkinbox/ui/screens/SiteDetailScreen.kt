@@ -19,8 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -45,14 +46,17 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.checkinbox.CheckinBoxApp
 import com.checkinbox.data.Account
 import com.checkinbox.data.AccountDao
 import com.checkinbox.data.CheckinLog
 import com.checkinbox.data.CheckinStatus
 import com.checkinbox.data.LogDao
+import com.checkinbox.data.SettingsStore
 import com.checkinbox.data.Site
 import com.checkinbox.data.SiteDao
 import com.checkinbox.domain.CheckinService
+import com.checkinbox.diag.CrashLogger
 import com.checkinbox.domain.RuleRepository
 import com.checkinbox.engine.CheckinResult
 import com.checkinbox.engine.Rule
@@ -66,6 +70,11 @@ import com.checkinbox.ui.theme.IosColors
 import com.checkinbox.ui.theme.iosPalette
 import com.checkinbox.webview.BrowserController
 import com.checkinbox.webview.CookieCodec
+import com.checkinbox.webview.ProxyApplier
+import com.checkinbox.webview.ProxyPlanGate
+import com.checkinbox.webview.ProxyRoute
+import com.checkinbox.webview.Route
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -102,6 +111,38 @@ fun SiteDetailScreen(
     val palette = iosPalette()
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    // WebView 的代理是进程级的（整个 App 一份配置），这里只读全局设置来展示摘要；
+    // 站点自己的选择存在 Site.proxyMode 里，最终由 ProxyRoute.plan 汇总成那份全局配置。
+    val app = context.applicationContext as? CheckinBoxApp
+    val proxyEnabledFlow = remember(app) {
+        app?.settings?.observeBoolean(SettingsStore.KEY_PROXY_ENABLED) ?: flowOf(false)
+    }
+    val proxySpecFlow = remember(app) {
+        app?.settings?.observeString(SettingsStore.KEY_PROXY_SPEC) ?: flowOf("")
+    }
+    val globalProxyEnabled by proxyEnabledFlow.collectAsStateWithLifecycle(initialValue = false)
+    val globalProxySpec by proxySpecFlow.collectAsStateWithLifecycle(initialValue = "")
+    val proxyRoute = ProxyRoute.resolve(
+        mode = site.proxyMode,
+        globalEnabled = globalProxyEnabled,
+        globalSpec = globalProxySpec,
+        proxySupported = ProxyApplier.isSupported()
+    )
+    val proxySubtitle = buildString {
+        append(ProxyRoute.modeLabel(site.proxyMode))
+        append(" · ")
+        if (globalProxyEnabled) {
+            append("全局代理已开启（")
+            append(ProxyRoute.normalizeSpec(globalProxySpec) ?: "未填地址")
+            append("）")
+        } else {
+            append("全局代理已关闭")
+        }
+        if (proxyRoute is Route.Unsupported) {
+            append(" · ")
+            append(proxyRoute.reason)
+        }
+    }
     val browser = remember { BrowserController(context) }
     val accounts by accountDao.observeBySite(siteId).collectAsStateWithLifecycle(emptyList())
     val logs by logDao.observeBySite(siteId, 20).collectAsStateWithLifecycle(emptyList())
@@ -113,6 +154,8 @@ fun SiteDetailScreen(
     var showRuleEditor by remember { mutableStateOf(false) }
     var showAddAccount by remember { mutableStateOf(false) }
     var pendingDeleteSite by remember { mutableStateOf(false) }
+    var showProxyDialog by remember { mutableStateOf(false) }
+    var proxyNotice by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) { onDispose { browser.destroy() } }
 
@@ -133,7 +176,14 @@ fun SiteDetailScreen(
                 showBrowser = false
                 recording = false
                 if (!cookie.isNullOrBlank()) {
-                    scope.launch { saveCookie(accountDao, cookieCipher, site, cookie) }
+                    // 保存 Cookie 失败（Keystore 失效等）不能穿出协程，否则整个进程被杀。
+                    scope.launch {
+                        runCatching { saveCookie(accountDao, cookieCipher, site, cookie) }
+                            .onFailure {
+                                CrashLogger.event("cookie", "登录后自动保存 Cookie 失败", it)
+                                proxyNotice = "Cookie 保存失败：" + (it.message ?: it.javaClass.simpleName)
+                            }
+                    }
                 }
             },
             onPicked = { selector, _ ->
@@ -201,6 +251,19 @@ fun SiteDetailScreen(
                     trailing = { StatusPill(site.lastStatus) },
                     subtitle = site.lastRunAt?.let { formatTime(it) } ?: "还没有执行过"
                 )
+                IosDivider()
+                IosRow(
+                    title = "代理",
+                    subtitle = proxySubtitle,
+                    trailing = {
+                        Text(
+                            "修改",
+                            fontSize = 14.sp,
+                            color = if (proxyRoute is Route.Unsupported) IosColors.Orange else IosColors.Blue
+                        )
+                    },
+                    onClick = { showProxyDialog = true }
+                )
             }
 
             SectionHeader("操作")
@@ -222,7 +285,27 @@ fun SiteDetailScreen(
                     onClick = if (running) null else ({
                         running = true
                         lastResult = null
+                        proxyNotice = null
                         scope.launch {
+                            // 先应用一次进程级代理计划（幂等：计划没变时只是一次查询），再确认本站能不能走。
+                            val gate = ProxyPlanGate.ensure(context)
+                            val routeNow = ProxyRoute.resolve(
+                                mode = site.proxyMode,
+                                globalEnabled = gate.enabled,
+                                globalSpec = gate.spec,
+                                proxySupported = ProxyApplier.isSupported()
+                            )
+                            val blocked = when {
+                                routeNow is Route.Unsupported -> routeNow.reason
+                                routeNow is Route.Proxy && !gate.ok -> gate.failure ?: "代理配置没有生效"
+                                else -> null
+                            }
+                            if (blocked != null) {
+                                // 宁可明确失败，也不静默直连（「始终走代理」的站点直连可能直接触发风控）。
+                                proxyNotice = blocked + "；为避免直连，本次没有执行签到"
+                                running = false
+                                return@launch
+                            }
                             val service = CheckinService(siteDao, accountDao, logDao, cookieCipher)
                             val result = service.checkin(site, browser)
                             lastResult = result
@@ -242,6 +325,15 @@ fun SiteDetailScreen(
                     subtitle = "跳转系统浏览器完成验证码或第三方登录",
                     onClick = { openInFirefox(context, site.url, site.id) }
                 )
+                proxyNotice?.let { notice ->
+                    IosDivider()
+                    Text(
+                        notice,
+                        fontSize = 13.sp,
+                        color = IosColors.Orange,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
             }
 
             lastResult?.let { result ->
@@ -342,8 +434,12 @@ fun SiteDetailScreen(
             onDismiss = { showAddAccount = false },
             onConfirm = { label, cookie ->
                 scope.launch {
-                    saveCookie(accountDao, cookieCipher, site, cookie, label)
-                    showAddAccount = false
+                    runCatching { saveCookie(accountDao, cookieCipher, site, cookie, label) }
+                        .onSuccess { showAddAccount = false }
+                        .onFailure {
+                            CrashLogger.event("cookie", "手动保存 Cookie 失败", it)
+                            proxyNotice = "Cookie 保存失败：" + (it.message ?: it.javaClass.simpleName)
+                        }
                 }
             }
         )
@@ -360,6 +456,25 @@ fun SiteDetailScreen(
                     siteDao.delete(site)
                     pendingDeleteSite = false
                     onBack()
+                }
+            }
+        )
+    }
+
+    if (showProxyDialog) {
+        ProxyModeDialog(
+            siteName = site.name,
+            current = site.proxyMode,
+            globalEnabled = globalProxyEnabled,
+            globalSpec = globalProxySpec,
+            onDismiss = { showProxyDialog = false },
+            onPick = { mode ->
+                showProxyDialog = false
+                scope.launch {
+                    siteDao.update(site.copy(proxyMode = ProxyRoute.effectiveMode(mode)))
+                    // 站点模式变了 → 立刻重算整份进程级计划，不用等下次打开页面。
+                    val gate = ProxyPlanGate.ensure(context)
+                    proxyNotice = gate.failure
                 }
             }
         )
@@ -433,7 +548,13 @@ private suspend fun saveCookie(
     val normalized = CookieCodec.normalize(cookie)
     if (normalized.isBlank()) return
     val existing = accountDao.bySite(site.id).firstOrNull { it.label == label }
-    val cipher = cookieCipher.encrypt(normalized, site.id)
+    // encrypt 是全仓库唯一可能抛 Keystore 异常（key 失效、AEAD 校验失败）的地方；
+    // 这里再兜一层，保证异常只变成"没保存成功"，而不是穿出协程杀进程。
+    val cipher = runCatching { cookieCipher.encrypt(normalized, site.id) }
+        .getOrElse { error ->
+            CrashLogger.event("cookie", "Cookie 加密失败（Keystore 可能失效）", error)
+            throw CookieSaveException("Cookie 加密失败（系统密钥可能已失效），请重新登录后再试", error)
+        }
     if (existing == null) {
         accountDao.insert(Account(siteId = site.id, label = label, cookieCipher = cipher))
     } else {
@@ -441,12 +562,109 @@ private suspend fun saveCookie(
     }
 }
 
+/** 保存 Cookie 失败：消息是给用户看的中文，调用方直接展示。 */
+class CookieSaveException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
 fun hostOf(url: String): String = runCatching {
     java.net.URI(url).host ?: url
 }.getOrDefault(url)
 
 private fun formatTime(ts: Long): String =
     SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ts))
+
+/**
+ * 代理模式三选一。点一行就立即写回（不再要"保存"）。
+ *
+ * 这里必须把"进程级"讲清楚：WebView 的 ProxyController 对整个 App 只有一份配置，
+ * 不存在"这个 WebView 走代理、那个 WebView 直连"的 API。所以站点上选的其实是
+ * "签到这个站时该怎么走"，最终会汇总成一份全站共享的代理计划（见 [ProxyRoute.plan]）。
+ */
+@Composable
+private fun ProxyModeDialog(
+    siteName: String,
+    current: Int,
+    globalEnabled: Boolean,
+    globalSpec: String,
+    onDismiss: () -> Unit,
+    onPick: (Int) -> Unit
+) {
+    val palette = iosPalette()
+    val supported = ProxyApplier.isSupported()
+    val reverseSupported = ProxyApplier.isReverseBypassSupported()
+    val selected = ProxyRoute.effectiveMode(current)
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth()
+                .background(palette.card, RoundedCornerShape(16.dp))
+                .padding(horizontal = 20.dp, vertical = 18.dp)
+        ) {
+            Text("代理", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.text)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "「" + siteName + "」签到时的走法。WebView 代理是进程级的，全 App 只有一份配置，" +
+                    "保存后会在下一次签到前统一生效。",
+                fontSize = 12.sp,
+                color = palette.secondary
+            )
+            Spacer(Modifier.height(12.dp))
+            for (mode in listOf(ProxyRoute.MODE_FOLLOW_GLOBAL, ProxyRoute.MODE_ALWAYS_PROXY, ProxyRoute.MODE_ALWAYS_DIRECT)) {
+                if (mode != ProxyRoute.MODE_FOLLOW_GLOBAL) IosDivider()
+                Row(
+                    Modifier.fillMaxWidth().clickable { onPick(mode) }.padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(ProxyRoute.modeLabel(mode), fontSize = 16.sp, color = palette.text)
+                        Spacer(Modifier.height(2.dp))
+                        Text(ProxyRoute.modeHint(mode), fontSize = 12.sp, color = palette.secondary)
+                    }
+                    if (mode == selected) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = "已选中",
+                            tint = IosColors.Blue,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+            IosDivider()
+            Spacer(Modifier.height(10.dp))
+            Text(proxyGlobalSummary(globalEnabled, globalSpec), fontSize = 12.sp, color = palette.secondary)
+            if (!supported) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "本机 WebView 不支持代理设置（ProxyController 不可用），只能直连。",
+                    fontSize = 12.sp,
+                    color = IosColors.Orange
+                )
+            } else if (!reverseSupported) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "本机不支持按域名白名单：全局代理开着时，「始终直连」的站点会绕过代理，" +
+                        "「始终走代理」按全局走。",
+                    fontSize = 12.sp,
+                    color = IosColors.Orange
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("取消", color = IosColors.Blue) }
+            }
+        }
+    }
+}
+
+/** 全局代理状态摘要（对话框底部一行，别让用户猜全局开关是什么状态）。 */
+private fun proxyGlobalSummary(enabled: Boolean, spec: String): String {
+    val normalized = ProxyRoute.normalizeSpec(spec)
+    return when {
+        enabled && normalized != null -> "全局代理：已开启 · " + normalized
+        enabled -> "全局代理：已开启 · 但还没填写代理地址"
+        else -> "全局代理：已关闭 · 默认全部直连"
+    }
+}
 
 private fun openInFirefox(context: android.content.Context, url: String, siteId: Long) {
     // 优先跳系统 Firefox，其次 Custom Tabs，最后退回 ACTION_VIEW（见 FirefoxLauncher）。

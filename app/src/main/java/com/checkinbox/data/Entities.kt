@@ -19,6 +19,13 @@ data class Site(
     val lastRunAt: Long? = null,
     val lastStatus: String? = null,
     val ruleJson: String? = null,
+    /**
+     * 站点级代理模式：0 = 跟随全局设置，1 = 始终走代理，2 = 始终直连。
+     * 取值见 [com.checkinbox.webview.ProxyRoute] 的 MODE_* 常量。
+     * 注意 WebView 的 ProxyController 是进程级的（整个 App 只有一份配置），
+     * 这个字段最终由 ProxyRoute.plan 汇总成一份全局配置，不是每站一个代理。
+     */
+    val proxyMode: Int = 0,
     val createdAt: Long = System.currentTimeMillis()
 )
 

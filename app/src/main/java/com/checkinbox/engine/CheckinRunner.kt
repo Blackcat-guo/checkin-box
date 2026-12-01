@@ -2,8 +2,11 @@ package com.checkinbox.engine
 
 import com.checkinbox.data.Account
 import com.checkinbox.data.Site
+import com.checkinbox.diag.CrashLogger
 import com.checkinbox.webview.BrowserController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -12,6 +15,11 @@ import kotlinx.serialization.json.jsonPrimitive
 /**
  * L1/L2 的执行器：把一条规则（或启发式）落到真实 WebView 上。
  * 判定逻辑一律委托给 [ResultJudge]，这里只负责"点没点到"和时序。
+ *
+ * 防御要点（闪退排查结论）：evaluateJavascript 的回调在页面被销毁、渲染进程崩溃、
+ * 或者 WebView 已经被 destroy 之后**可能永远不触发**。裸等会把这个协程永久挂起，
+ * 表现是"签到一直转圈"，用户再点别的就可能撞上后续的 native 崩溃。
+ * 所以所有脚本调用都包了超时，超时按"这一步失败"处理并留证。
  */
 class CheckinRunner(private val browser: BrowserController) {
 
@@ -19,6 +27,7 @@ class CheckinRunner(private val browser: BrowserController) {
 
     /** 按规则执行。规则为空时走启发式。 */
     suspend fun run(site: Site, rule: Rule?, account: Account? = null): CheckinResult {
+        CrashLogger.breadcrumb("CheckinRunner.run 开始 site=" + site.id)
         val loaded = browser.load(site.url)
         if (!loaded) return CheckinResult.Failed("页面加载超时，检查网络或代理设置")
         if (account?.cookieCipher != null) {
@@ -29,7 +38,7 @@ class CheckinRunner(private val browser: BrowserController) {
         val loginCheck = rule?.loginCheck
         if (loginCheck != null && loginCheck.selectors.isNotEmpty()) {
             val missing = loginCheck.selectors.any { selector ->
-                browser.eval(DomScript.exists(selector)) != "true"
+                eval(DomScript.exists(selector)) != "true"
             }
             if (missing) {
                 return CheckinResult.NeedLogin("页面缺少登录态元素，请在浏览器里重新登录")
@@ -48,7 +57,7 @@ class CheckinRunner(private val browser: BrowserController) {
         rule.actions.forEach { action ->
             when (action.type) {
                 ActionType.CLICK -> {
-                    val out = browser.eval(DomScript.clickSelector(action.selector))
+                    val out = eval(DomScript.clickSelector(action.selector))
                     if (out == "OK") {
                         clicked = true
                     } else if (!action.optional) {
@@ -57,9 +66,9 @@ class CheckinRunner(private val browser: BrowserController) {
                     delay(600)
                 }
                 ActionType.WAIT -> delay(action.ms.coerceIn(0, 60_000))
-                ActionType.SCROLL -> browser.eval(DomScript.scrollBy(action.ms.toInt()))
+                ActionType.SCROLL -> eval(DomScript.scrollBy(action.ms.toInt()))
                 ActionType.INPUT -> {
-                    val out = browser.eval(DomScript.inputSelector(action.selector, action.value))
+                    val out = eval(DomScript.inputSelector(action.selector, action.value))
                     if (out != "OK" && !action.optional) {
                         return CheckinResult.Failed("输入框没找到：" + action.selector)
                     }
@@ -68,21 +77,40 @@ class CheckinRunner(private val browser: BrowserController) {
             }
         }
         delay(1_200)
-        val body = browser.eval(DomScript.READ_BODY)
+        val body = eval(DomScript.READ_BODY).orEmpty()
         return ResultJudge.judge(body, rule.result, clicked)
     }
 
     /** L2 启发式：采集候选 → 打分 → 点最高分 → 观察 3 秒。 */
     suspend fun heuristic(site: Site, keywords: List<String>, timeoutMs: Long): CheckinResult {
-        val raw = browser.eval(DomScript.COLLECT_CANDIDATES)
+        val raw = eval(DomScript.COLLECT_CANDIDATES).orEmpty()
         val candidates = parseCandidates(raw)
         val best = HeuristicScorer.scoreAll(candidates, keywords).firstOrNull()
             ?: return CheckinResult.Failed("页面上没有找到像签到入口的可点元素")
-        val clicked = browser.eval(DomScript.clickIndex(best.candidate.key.toIntOrNull() ?: -1)) == "OK"
+        val clicked = eval(DomScript.clickIndex(best.candidate.key.toIntOrNull() ?: -1)) == "OK"
         if (!clicked) return CheckinResult.Failed("点击签到入口失败，元素可能已失效")
         delay(3_000)
-        val body = browser.eval(DomScript.READ_BODY)
+        val body = eval(DomScript.READ_BODY).orEmpty()
         return ResultJudge.judge(body, ResultSpec(), true)
+    }
+
+    /**
+     * 带超时的脚本执行：null = 超时或执行异常（调用方按失败处理）。
+     * 取消必须原样抛出，否则"停止批量签到"会变成一个个失败项继续跑完。
+     */
+    private suspend fun eval(script: String, timeoutMs: Long = EVAL_TIMEOUT_MS): String? {
+        return try {
+            val out = withTimeoutOrNull(timeoutMs) { browser.eval(script) }
+            if (out == null) {
+                CrashLogger.event("engine", "页面脚本执行超时（" + timeoutMs + "ms）", null)
+            }
+            out
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CrashLogger.event("engine", "页面脚本执行异常", e)
+            null
+        }
     }
 
     fun parseCandidates(raw: String): List<HeuristicScorer.Candidate> {
@@ -105,5 +133,10 @@ class CheckinRunner(private val browser: BrowserController) {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    private companion object {
+        /** 单条脚本最多等 8 秒：正常 DOM 操作是毫秒级，等不到就是页面已经不可用了。 */
+        const val EVAL_TIMEOUT_MS = 8_000L
     }
 }

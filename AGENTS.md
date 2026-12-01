@@ -110,18 +110,24 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
 - 三 Tab：站点 / 记录 / 设置；分组卡片列表、胶囊开关、无 FAB、无 Material 波纹。
 - 文案用中文；数字（今日 x/y、连续天数）必须从数据派生，不硬编码。
 
-## 10. 当前状态（更新于 R4 收尾，2026-12-01）
+## 10. 当前状态（更新于 R5 收尾，2026-12-01 23:40）
 
 - **R1 骨架**：完成。三 Tab、Room、Keystore 加密、生物识别、iOS 组件库、CI。
 - **R2 单站闭环**：完成。内置 WebView 登录与 Cookie 加密入库、Firefox/Custom Tabs 跳转 + 深链 `checkinbox://auth` 回跳（`AuthDeepLink` 纯 JVM 解析、`FirefoxLauncher.callbackUrl` 供站点/用户手动跳转）、规则三入口（录制/表单/JSON）、单站签到执行。
 - **R3 自动化**：完成。规则库页（编辑/复制 JSON/删除/整包导出导入/粘贴导入/按域名自动建站）、84 天热力图与统计指标、多站批量签到（顺序执行、可中途停止）、失败重试（仅 FAILED + 瞬时标记，`UNKNOWN` 永不重试）、代理开关（`ProxyApplier`，不支持就明说）、备份 .cbox 导出导入。
 - **R4 打磨**：完成。定时签到（WorkManager 每日对齐整点、改时间即重排、可关闭）、结果通知（汇总，不含 Cookie）、设置页「现在跑一次」、通知权限申请、设计文档回写。
-- **验收数字（2026-12-01 本机真实产物）**：
-  - `:app:compileDebugKotlin` BUILD SUCCESSFUL，无 warning。
-  - `:app:testDebugUnitTest` **62 tests / 0 failures / 0 errors / 0 skipped**。
-  - `:app:assembleDebug` → `app-debug.apk = 19,021,423 字节（≈18.1MB）`。
+- **R5 三项新需求**：完成。
+  - **按站点代理/直连**：`Site.proxyMode`（0 跟随全局 / 1 总走代理 / 2 总直连），Room `version = 2` + `MIGRATION_1_2`（非 destructive，schema 落 `app/schemas/.../2.json`）。`ProxyRoute` 把全部站点汇总成一份进程级 `ProxyPlan`（Direct / Proxy(spec,bypass,reverse) / Unavailable）；白名单模式靠 `addBypassRule` + `setReverseBypassEnabled(true)`，机型不支持 reverse 时降级黑名单并在 UI 标注。`BrowserController.ensureProxyPlan()` 在每次 load 前等计划下发，`BatchCheckinRunner` 每站前同一屏障。详情页代理行 + 三选一对话框。备份 .cbox 已带 `proxyMode` 往返。
+  - **Firefox 录制规则**：`FirefoxBookmarkBuilder` 生成 `javascript:` 书签（复刻 `SelectorFactory` 的选择器优先级、浮层点选、写剪贴板），`ClipboardRuleCodec` 用 `CBOX1:` + base64url 传规则（≤8KB，强制过 `RuleValidator`）。规则库页「用 Firefox 录制」入口 + 五步引导。书签脚本禁用 alert/confirm/prompt/window.open（Fenix bug 1811582）。
+  - **闪退加固**：`CrashLogger`（未捕获异常 / 主线程卡死看门狗 / 业务异常三类落盘到 Download/DSH-Go 与应用私有目录）、`KeystoreKeys.isUsable` + 失效 alias 重建 + StrongBox 回落、`CookieCipher.create()` 三级回落、`WebViewFactory` 逐项 runCatching、`CheckinWorker` lateinit 兜底、`CheckinRunner` eval 8s 超时、`BrowserController` `onRenderProcessGone` 返回 true 接管 + `rendererGone` 短路、`destroy()` 切主线程、Cookie 加密失败转 `CookieSaveException` 由 UI 接住、SAF 启动包 runCatching、备份导入单条账号加密失败跳过并计数。
+  - 生物识别：补 `onAuthenticationError` 保持锁定；`onPause/onResume` 实现「切后台 3 分钟重新验证」（`LOCK_AFTER_BACKGROUND_MS`）；`authenticate` 弹不出来时仍放行，但写 `CrashLogger.event("biometric", …)` 留痕。
+  - 浏览器页：`generation` 计数重载——渲染进程被回收后 `rendererGone` 永久为 true，用新实例重来，并在加载失败时显示「重新加载」提示条。
+- **验收数字（2026-12-01 23:35 本机真实产物）**：
+  - `:app:compileDebugKotlin` BUILD SUCCESSFUL。
+  - `:app:testDebugUnitTest` **102 tests / 0 failures / 0 errors / 0 skipped**（15 个测试类）。
+  - `:app:assembleDebug` → `app-debug.apk = 19,021,482 字节（≈18.1MB）`。
   - `:app:assembleRelease`（R8 + shrinkResources）→ `app-release.apk = 2,079,891 字节（≈1.98MB）`，满足 DESIGN §13「release < 15MB」。
-- **未做/待定**：两站真机验收（需用户手机登录态）、每站独立间隔与随机延迟、启发式 L2 在真实站点的命中率调优、规则市场、GitHub 远程推送（仓库尚无 remote）。
+- **未做/待定**：两站真机验收（需用户手机登录态）、代理分流真机验收、CrashLogger 版装机取证、每站独立间隔与随机延迟、启发式 L2 在真实站点的命中率调优、规则市场、GitHub 远程推送（仓库尚无 remote）。
 
 ## 11. 裁决记录（避免重走弯路）
 - 不用 GeckoView（AAR ≈238MB，装包 +60~90MB，Kotlin 依赖还可能错配）；登录适配改为「内置 WebView + 可跳系统 Firefox/Custom Tabs + 深链回跳 + 手动 Cookie 导入兜底」。系统 Firefox 的 Cookie 读不到，这是硬边界。

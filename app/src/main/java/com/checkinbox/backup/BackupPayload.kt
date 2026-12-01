@@ -41,7 +41,9 @@ data class BackupSite(
     val sortOrder: Int = 0,
     val intervalMinutes: Int = 1440,
     val ruleJson: String? = null,
-    val createdAt: Long = 0
+    val createdAt: Long = 0,
+    /** 0 跟随全局 / 1 总走代理 / 2 总直连；老备份没有这个字段，缺省 0。 */
+    val proxyMode: Int = 0
 )
 
 /** 备份里的账号：cookie 是明文，只有整包加密后才安全。 */
@@ -67,7 +69,8 @@ fun Site.toBackupSite(): BackupSite = BackupSite(
     sortOrder = sortOrder,
     intervalMinutes = intervalMinutes,
     ruleJson = ruleJson,
-    createdAt = createdAt
+    createdAt = createdAt,
+    proxyMode = proxyMode
 )
 
 fun Account.toBackupAccount(cookie: String?): BackupAccount = BackupAccount(

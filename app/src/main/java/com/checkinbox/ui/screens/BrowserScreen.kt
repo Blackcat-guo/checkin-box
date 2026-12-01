@@ -57,18 +57,22 @@ fun BrowserScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val browser = remember { BrowserController(context) }
+    // 渲染进程被系统回收后，这个 WebView 实例就永久报废（rendererGone 不复位）。
+    // 用 generation 换一个新实例重来，比让用户看着空白页干等要好。
+    var generation by remember { mutableStateOf(0) }
+    val browser = remember(generation) { BrowserController(context) }
     val palette = iosPalette()
-    var title by remember { mutableStateOf(site.name) }
+    var loadFailed by remember(generation) { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(generation) {
         if (recording) browser.installPicker { selector, text -> onPicked(selector, text) }
         onDispose { browser.destroy() }
     }
 
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        browser.load(site.url)
-        if (recording) browser.startPicker()
+    androidx.compose.runtime.LaunchedEffect(generation) {
+        val ok = browser.load(site.url)
+        loadFailed = !ok
+        if (ok && recording) browser.startPicker()
     }
 
     BackHandler { onClose() }
@@ -87,7 +91,10 @@ fun BrowserScreen(
                 maxLines = 1
             )
             IconButtonTint(Icons.Rounded.Refresh) {
-                scope.launch { browser.load(browser.currentUrl() ?: site.url) }
+                scope.launch {
+                    val ok = browser.load(browser.currentUrl() ?: site.url)
+                    if (ok) loadFailed = false else loadFailed = true
+                }
             }
             IconButtonTint(Icons.AutoMirrored.Rounded.ExitToApp) {
                 onOpenInFirefox(browser.currentUrl() ?: site.url)
@@ -96,6 +103,32 @@ fun BrowserScreen(
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(factory = { browser.webView }, modifier = Modifier.fillMaxSize())
+            if (loadFailed) {
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(palette.card)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        "页面没能加载。可能是网页的渲染进程被系统回收了，也可能是网络问题。",
+                        fontSize = 13.sp,
+                        color = palette.secondary
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .background(IosColors.Blue, RoundedCornerShape(12.dp))
+                                .clickableNoRipple { generation++ },
+                            contentAlignment = Alignment.Center
+                        ) { Text("重新加载", color = androidx.compose.ui.graphics.Color.White, fontSize = 15.sp) }
+                    }
+                }
+            }
         }
         Column(
             Modifier
