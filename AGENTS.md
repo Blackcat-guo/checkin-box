@@ -132,7 +132,9 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
   - `:app:assembleDebug` → `app-debug.apk = 19,021,482 字节（≈18.1MB）`。
   - `:app:assembleRelease`（R8 + shrinkResources）→ `app-release.apk = 2,079,891 字节（≈1.98MB）`，满足 DESIGN §13「release < 15MB」。
 - **未做/待定**：两站真机验收（需用户手机登录态）、代理分流真机验收、CrashLogger 版装机取证、CBOX1 修复后的真机复测、每站独立间隔与随机延迟、启发式 L2 在真实站点的命中率调优、规则市场。
-- **远端**：`origin = https://github.com/Blackcat-guo/checkin-box.git`（公开仓库，2026-12-02 建）。推送需要带 `workflow` scope 的 token——仓库含 `.github/workflows/build.yml`，缺 scope 会被 GitHub 拒绝。
+- **远端**：`origin = https://github.com/Blackcat-guo/checkin-box.git`（公开仓库，2026-12-02 建，已推 `8d4ac30`）。推送需要带 `workflow` scope 的 token——仓库含 `.github/workflows/build.yml`，缺 scope 会被 GitHub 拒绝。
+- **CI 与 Release**：`build.yml`（push/PR 触发，跑单测 + 出 debug APK 作 artifact）与 `release.yml`（推 `v*` tag 触发，出 Release 并附 APK + sha256）都已在 GitHub 上实测通过（run 46712236572 / v0.5.0）。
+- **APK 体积口径**：CI 产出 `app-debug.apk = 12,869,666 字节`；本机 aarch64 构建同一份内容却约 19,021,482 字节——差别在签名块（本机多出 ~6.1MB 高熵签名数据），`apksigner verify` 通过、内容一致，**对外分发以 CI 产物为准**，不要用本机 APK 尺寸当基线。
 
 ## 11. 裁决记录（避免重走弯路）
 - 不用 GeckoView（AAR ≈238MB，装包 +60~90MB，Kotlin 依赖还可能错配）；登录适配改为「内置 WebView + 可跳系统 Firefox/Custom Tabs + 深链回跳 + 手动 Cookie 导入兜底」。系统 Firefox 的 Cookie 读不到，这是硬边界。
