@@ -73,8 +73,9 @@ class BackupService(
             if (hit != null) {
                 idMap[incoming.id] = hit.id
                 // 复用的站点也带上备份里的代理模式，否则换机后逐站代理设置会悄悄丢。
-                if (hit.proxyMode != incoming.proxyMode) {
-                    siteDao.update(hit.copy(proxyMode = incoming.proxyMode))
+                val incomingProxyMode = incoming.normalizedProxyMode()
+                if (hit.proxyMode != incomingProxyMode) {
+                    siteDao.update(hit.copy(proxyMode = incomingProxyMode))
                 }
                 sitesReused++
             } else {
@@ -89,7 +90,7 @@ class BackupService(
                         intervalMinutes = incoming.intervalMinutes,
                         ruleJson = incoming.ruleJson,
                         createdAt = if (incoming.createdAt > 0) incoming.createdAt else System.currentTimeMillis(),
-                        proxyMode = incoming.proxyMode
+                        proxyMode = incoming.normalizedProxyMode()
                     )
                 )
                 idMap[incoming.id] = newId

@@ -65,6 +65,48 @@ class BackupPayloadTest {
     }
 
     @Test
+    fun proxy_mode_survives_payload_round_trip_for_all_modes() {
+        val payload = BackupPayload(
+            sites = listOf(
+                BackupSite(id = 1, name = "跟随全局", url = "https://a.example", proxyMode = 0),
+                BackupSite(id = 2, name = "总代理", url = "https://b.example", proxyMode = 1),
+                BackupSite(id = 3, name = "总直连", url = "https://c.example", proxyMode = 2)
+            )
+        )
+        val decoded = BackupPayload.decode(BackupPayload.encode(payload))
+        assertEquals(listOf(0, 1, 2), decoded.sites.map { it.proxyMode })
+        assertEquals(listOf(0, 1, 2), decoded.sites.map { it.normalizedProxyMode() })
+    }
+
+    @Test
+    fun legacy_payload_without_proxy_mode_defaults_to_follow_global() {
+        // 老版本 App 导出的备份：站点里根本没有 proxyMode 这个 key。
+        val raw = """{"schema":1,"sites":[{"id":9,"name":"老站","url":"https://legacy.example","ruleJson":null}],"accounts":[]}"""
+            .toByteArray()
+        val decoded = BackupPayload.decode(raw)
+        assertEquals(1, decoded.sites.size)
+        assertEquals(0, decoded.sites[0].proxyMode)
+        assertEquals(0, decoded.sites[0].normalizedProxyMode())
+    }
+
+    @Test
+    fun site_mapping_carries_proxy_mode() {
+        val site = Site(id = 5, name = "站点", url = "https://example.com", proxyMode = 2)
+        val backup = site.toBackupSite()
+        assertEquals(2, backup.proxyMode)
+        assertEquals(2, backup.normalizedProxyMode())
+    }
+
+    @Test
+    fun out_of_range_proxy_mode_falls_back_to_follow_global() {
+        val raw = """{"schema":1,"sites":[{"id":1,"name":"脏数据","url":"https://dirty.example","proxyMode":7}],"accounts":[]}"""
+            .toByteArray()
+        val decoded = BackupPayload.decode(raw)
+        assertEquals(7, decoded.sites[0].proxyMode)
+        assertEquals(0, decoded.sites[0].normalizedProxyMode())
+    }
+
+    @Test
     fun encrypted_blob_carries_the_payload() {
         val payload = BackupPayload(
             sites = listOf(BackupSite(id = 1, name = "S", url = "https://s.example"))

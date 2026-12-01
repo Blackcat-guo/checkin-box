@@ -44,7 +44,13 @@ data class BackupSite(
     val createdAt: Long = 0,
     /** 0 跟随全局 / 1 总走代理 / 2 总直连；老备份没有这个字段，缺省 0。 */
     val proxyMode: Int = 0
-)
+) {
+    /**
+     * 落库前收敛代理模式：老备份（没有 proxyMode 字段）解出来就是缺省 0，
+     * 手改过的脏值也一律回落 0（跟随全局），不让非法值写进 Room。
+     */
+    fun normalizedProxyMode(): Int = proxyMode.takeIf { it in 0..2 } ?: 0
+}
 
 /** 备份里的账号：cookie 是明文，只有整包加密后才安全。 */
 @Serializable

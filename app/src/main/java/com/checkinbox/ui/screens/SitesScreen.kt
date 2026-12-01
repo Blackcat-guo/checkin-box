@@ -57,6 +57,13 @@ import com.checkinbox.ui.theme.iosPalette
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+/** 列表里直接标出这一站是走代理还是直连，省得进详情页才发现。 */
+private fun proxySuffix(mode: Int): String = when (mode) {
+    1 -> " · 走代理"
+    2 -> " · 直连"
+    else -> ""
+}
+
 @Composable
 fun SitesScreen(
     siteDao: SiteDao,
@@ -121,7 +128,7 @@ fun SitesScreen(
                         sites.forEachIndexed { index, site ->
                             IosRow(
                                 title = site.name,
-                                subtitle = site.url,
+                                subtitle = site.url + proxySuffix(site.proxyMode),
                                 leading = {
                                     Icon(
                                         Icons.Rounded.CheckCircle,
