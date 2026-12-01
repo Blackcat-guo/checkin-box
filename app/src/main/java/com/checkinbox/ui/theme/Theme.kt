@@ -1,17 +1,14 @@
 package com.checkinbox.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** iOS 风配色。所有界面只从这里取色，避免散落硬编码。 */
+/** iOS 风格配色。所有界面只从这里取色，避免散落硬编码。 */
 object IosColors {
     val Blue = Color(0xFF007AFF)
     val Green = Color(0xFF34C759)
@@ -32,37 +29,13 @@ object IosColors {
     val DarkSecondary = Color(0xFF98989F)
 }
 
-private val LightScheme = lightColorScheme(
-    primary = IosColors.Blue,
-    onPrimary = Color.White,
-    secondary = IosColors.Green,
-    background = IosColors.LightBackground,
-    onBackground = IosColors.LightText,
-    surface = IosColors.LightCard,
-    onSurface = IosColors.LightText,
-    error = IosColors.Red
-)
-
-private val DarkScheme = darkColorScheme(
-    primary = IosColors.Blue,
-    onPrimary = Color.White,
-    secondary = IosColors.Green,
-    background = IosColors.DarkBackground,
-    onBackground = IosColors.DarkText,
-    surface = IosColors.DarkCard,
-    onSurface = IosColors.DarkText,
-    error = IosColors.Red
-)
-
-private val IosTypography = Typography(
-    displaySmall = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp),
-    titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
-    titleMedium = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Normal),
-    bodyMedium = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Normal),
-    labelLarge = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
-    labelSmall = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal)
-)
+/** iOS 动画常量。所有界面动效统一从此处取值。 */
+object IosMotion {
+    /** 轻微按压缩放比例（按下时缩到 96%）。 */
+    val PressedScale = 0.96f
+    /** 按下时透明度。 */
+    val PressedAlpha = 0.8f
+}
 
 /** 当前主题下的语义色，界面里用 IosPalette.xxx 而不是写死 Color。 */
 data class IosPalette(
@@ -71,6 +44,7 @@ data class IosPalette(
     val separator: Color,
     val text: Color,
     val secondary: Color,
+    val shadow: Color,
     val isDark: Boolean
 )
 
@@ -84,6 +58,7 @@ fun iosPalette(): IosPalette {
             separator = IosColors.DarkSeparator,
             text = IosColors.DarkText,
             secondary = IosColors.DarkSecondary,
+            shadow = Color(0x1A000000),
             isDark = true
         )
     } else {
@@ -93,16 +68,16 @@ fun iosPalette(): IosPalette {
             separator = IosColors.LightSeparator,
             text = IosColors.LightText,
             secondary = IosColors.LightSecondary,
+            shadow = Color(0x0D000000),
             isDark = false
         )
     }
 }
 
+/** 应用顶层主题包装。不再嵌 MaterialTheme，各屏通过 [iosPalette] 取语义色。 */
 @Composable
 fun CheckinBoxTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) DarkScheme else LightScheme,
-        typography = IosTypography,
-        content = content
-    )
+    val palette = iosPalette()
+    content()
 }
+
