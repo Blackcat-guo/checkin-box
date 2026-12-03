@@ -52,11 +52,13 @@ import com.checkinbox.data.AccountDao
 import com.checkinbox.data.CheckinLog
 import com.checkinbox.data.CheckinStatus
 import com.checkinbox.data.LogDao
+import com.checkinbox.data.LoginType
 import com.checkinbox.data.SettingsStore
 import com.checkinbox.data.Site
 import com.checkinbox.data.SiteDao
 import com.checkinbox.domain.CheckinService
 import com.checkinbox.diag.CrashLogger
+import com.checkinbox.domain.LoginSaver
 import com.checkinbox.domain.RuleRepository
 import com.checkinbox.engine.CheckinResult
 import com.checkinbox.engine.Rule
@@ -70,7 +72,6 @@ import com.checkinbox.ui.components.StatusPill
 import com.checkinbox.ui.theme.IosColors
 import com.checkinbox.ui.theme.iosPalette
 import com.checkinbox.webview.BrowserController
-import com.checkinbox.webview.CookieCodec
 import com.checkinbox.webview.ProxyApplier
 import com.checkinbox.webview.ProxyPlanGate
 import com.checkinbox.webview.ProxyRoute
@@ -179,7 +180,9 @@ fun SiteDetailScreen(
                 if (!cookie.isNullOrBlank()) {
                     // 保存 Cookie 失败（Keystore 失效等）不能穿出协程，否则整个进程被杀。
                     scope.launch {
-                        runCatching { saveCookie(accountDao, cookieCipher, site, cookie) }
+                        runCatching {
+                            LoginSaver.save(accountDao, cookieCipher, site, cookie, loginType = LoginType.COOKIE)
+                        }
                             .onFailure {
                                 CrashLogger.event("cookie", "登录后自动保存 Cookie 失败", it)
                                 proxyNotice = "Cookie 保存失败：" + (it.message ?: it.javaClass.simpleName)
@@ -435,7 +438,13 @@ fun SiteDetailScreen(
             onDismiss = { showAddAccount = false },
             onConfirm = { label, cookie ->
                 scope.launch {
-                    runCatching { saveCookie(accountDao, cookieCipher, site, cookie, label) }
+                    runCatching {
+                        LoginSaver.save(
+                            accountDao, cookieCipher, site, cookie,
+                            loginType = LoginType.COOKIE,
+                            label = label
+                        )
+                    }
                         .onSuccess { showAddAccount = false }
                         .onFailure {
                             CrashLogger.event("cookie", "手动保存 Cookie 失败", it)
@@ -539,32 +548,7 @@ private fun AddAccountDialog(onDismiss: () -> Unit, onConfirm: (String, String) 
     }
 }
 
-private suspend fun saveCookie(
-    accountDao: AccountDao,
-    cookieCipher: CookieCipher,
-    site: Site,
-    cookie: String,
-    label: String = "默认账号"
-) {
-    val normalized = CookieCodec.normalize(cookie)
-    if (normalized.isBlank()) return
-    val existing = accountDao.bySite(site.id).firstOrNull { it.label == label }
-    // encrypt 是全仓库唯一可能抛 Keystore 异常（key 失效、AEAD 校验失败）的地方；
-    // 这里再兜一层，保证异常只变成"没保存成功"，而不是穿出协程杀进程。
-    val cipher = runCatching { cookieCipher.encrypt(normalized, site.id) }
-        .getOrElse { error ->
-            CrashLogger.event("cookie", "Cookie 加密失败（Keystore 可能失效）", error)
-            throw CookieSaveException("Cookie 加密失败（系统密钥可能已失效），请重新登录后再试", error)
-        }
-    if (existing == null) {
-        accountDao.insert(Account(siteId = site.id, label = label, cookieCipher = cipher))
-    } else {
-        accountDao.update(existing.copy(cookieCipher = cipher))
-    }
-}
 
-/** 保存 Cookie 失败：消息是给用户看的中文，调用方直接展示。 */
-class CookieSaveException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 fun hostOf(url: String): String = runCatching {
     java.net.URI(url).host ?: url
