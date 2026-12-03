@@ -24,6 +24,9 @@ object RuleValidator {
     private val domainRegex = Regex("^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$")
     private val forbiddenKeys = listOf("cookie", "cookies", "token", "authorization", "password", "passwd")
 
+    /** 第三方登录按钮的上限：规则是配置不是按钮墙，超过就说明该拆规则了。 */
+    const val MAX_OAUTH_BUTTONS = 5
+
     fun validate(raw: String): RuleValidation {
         if (raw.isBlank()) return invalid("json", "规则内容为空")
         val lower = raw.lowercase()
@@ -84,6 +87,46 @@ object RuleValidator {
         }
         if (rule.source !in Rule.SOURCES) {
             errors += FieldError("source", "来源只能是 " + Rule.SOURCES.joinToString("/"))
+        }
+        rule.loginSpec?.let { spec ->
+            if (spec.isEmpty()) {
+                errors += FieldError("loginSpec", "登录配置是空的，删掉它或至少填一个选择器")
+            }
+            listOf(
+                "usernameSelector" to spec.usernameSelector,
+                "passwordSelector" to spec.passwordSelector,
+                "submitSelector" to spec.submitSelector
+            ).forEach { (name, selector) ->
+                if (selector.length > 400) {
+                    errors += FieldError("loginSpec." + name, "选择器过长（>400 字符）")
+                }
+            }
+            if (spec.oauthButtons.size > MAX_OAUTH_BUTTONS) {
+                errors += FieldError(
+                    "loginSpec.oauthButtons",
+                    "第三方登录按钮最多 " + MAX_OAUTH_BUTTONS + " 个"
+                )
+            }
+            spec.oauthButtons.forEachIndexed { index, button ->
+                if (button.provider.isBlank()) {
+                    errors += FieldError(
+                        "loginSpec.oauthButtons[" + index + "].provider",
+                        "需要填平台标识，例如 github"
+                    )
+                }
+                if (button.selector.isBlank()) {
+                    errors += FieldError(
+                        "loginSpec.oauthButtons[" + index + "].selector",
+                        "需要填按钮选择器"
+                    )
+                }
+                if (button.selector.length > 400) {
+                    errors += FieldError(
+                        "loginSpec.oauthButtons[" + index + "].selector",
+                        "选择器过长（>400 字符）"
+                    )
+                }
+            }
         }
         if (errors.isNotEmpty()) return RuleValidation.Invalid(errors)
         return RuleValidation.Ok(rule)

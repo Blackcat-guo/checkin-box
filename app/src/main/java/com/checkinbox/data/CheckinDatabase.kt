@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Site::class, Account::class, CheckinLog::class, Setting::class],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class CheckinDatabase : RoomDatabase() {
@@ -30,9 +30,23 @@ abstract class CheckinDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v2 → v3：账号登录方式（Cookie / 账号密码 / OAuth）。
+         * 四列全部可空或带默认值，老账号升级后是 loginType=0（Cookie），行为不变。
+         * 密码永不落库：这里只有 loginName（账号名）与 oauthProvider（来源标识）。
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE accounts ADD COLUMN loginType INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN loginName TEXT")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN oauthProvider TEXT")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN lastLoginAt INTEGER")
+            }
+        }
+
         fun build(context: Context): CheckinDatabase =
             Room.databaseBuilder(context, CheckinDatabase::class.java, "checkin-box.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

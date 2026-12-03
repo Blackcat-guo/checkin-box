@@ -121,4 +121,39 @@ class BackupPayloadTest {
         assertEquals(1, decoded.sites.size)
         assertEquals("S", decoded.sites[0].name)
     }
+
+    @Test
+    fun login_fields_survive_payload_round_trip() {
+        val payload = BackupPayload(
+            accounts = listOf(
+                BackupAccount(
+                    siteId = 1,
+                    label = "账号号",
+                    cookie = "a=b",
+                    loginType = com.checkinbox.data.LoginType.PASSWORD,
+                    loginName = "tom",
+                    oauthProvider = "github",
+                    lastLoginAt = 1700000000000L
+                )
+            )
+        )
+        val decoded = BackupPayload.decode(BackupPayload.encode(payload))
+        assertEquals(1, decoded.accounts.size)
+        assertEquals(com.checkinbox.data.LoginType.PASSWORD, decoded.accounts[0].loginType)
+        assertEquals("tom", decoded.accounts[0].loginName)
+        assertEquals("github", decoded.accounts[0].oauthProvider)
+        assertEquals(1700000000000L, decoded.accounts[0].lastLoginAt)
+    }
+
+    @Test
+    fun legacy_payload_without_login_fields_defaults_to_cookie() {
+        val raw = """{"schema":1,"sites":[],"accounts":[{"siteId":1,"label":"老账号","cookie":"a=b"}]}"""
+            .toByteArray()
+        val decoded = BackupPayload.decode(raw)
+        assertEquals(1, decoded.accounts.size)
+        assertEquals(0, decoded.accounts[0].loginType)
+        assertNull(decoded.accounts[0].loginName)
+        assertNull(decoded.accounts[0].oauthProvider)
+        assertNull(decoded.accounts[0].lastLoginAt)
+    }
 }

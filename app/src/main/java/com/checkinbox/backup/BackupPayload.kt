@@ -1,6 +1,7 @@
 package com.checkinbox.backup
 
 import com.checkinbox.data.Account
+import com.checkinbox.data.LoginType
 import com.checkinbox.data.Site
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -62,7 +63,13 @@ data class BackupAccount(
     val userAgent: String? = null,
     val lastCheckinAt: Long? = null,
     val streakDays: Int = 0,
-    val totalCount: Int = 0
+    val totalCount: Int = 0,
+    /** 登录方式 0 Cookie / 1 账号密码 / 2 OAuth；老备份没有这个字段，缺省 0。 */
+    val loginType: Int = 0,
+    /** 账号名（不是密码）。密码从不进备份。 */
+    val loginName: String? = null,
+    val oauthProvider: String? = null,
+    val lastLoginAt: Long? = null
 )
 
 fun Site.toBackupSite(): BackupSite = BackupSite(
@@ -87,5 +94,9 @@ fun Account.toBackupAccount(cookie: String?): BackupAccount = BackupAccount(
     userAgent = userAgent,
     lastCheckinAt = lastCheckinAt,
     streakDays = streakDays,
-    totalCount = totalCount
+    totalCount = totalCount,
+    loginType = LoginType.normalizedLoginType(loginType),
+    loginName = loginName,
+    oauthProvider = oauthProvider,
+    lastLoginAt = lastLoginAt
 )

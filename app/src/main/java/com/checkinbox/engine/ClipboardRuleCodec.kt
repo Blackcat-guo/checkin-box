@@ -20,7 +20,13 @@ object ClipboardRuleCodec {
 
     data class Decoded(val rule: Rule?, val error: String?)
 
-    private val json = Json { encodeDefaults = true }
+    // encodeDefaults 保证字段齐全，与 Firefox 书签里的 mk() 逐字节一致；
+    // explicitNulls = false 让可选的 loginSpec 在没有值时整个字段不出现——
+    // 否则录制规则会多出一段 "loginSpec":null，书签编码就对不上了。
+    private val json = Json {
+        encodeDefaults = true
+        explicitNulls = false
+    }
 
     /**
      * 零宽与格式类字符：聊天软件、输入法、网页复制都可能塞进来，用户在屏幕上完全看不见。

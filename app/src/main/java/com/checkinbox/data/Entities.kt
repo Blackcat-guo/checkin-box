@@ -50,7 +50,15 @@ data class Account(
     val lastCheckinAt: Long? = null,
     val streakDays: Int = 0,
     val totalCount: Int = 0,
-    val lastError: String? = null
+    val lastError: String? = null,
+    /** 登录方式，取值见 [LoginType]。默认 0（Cookie），老数据升级后语义不变。 */
+    val loginType: Int = LoginType.COOKIE,
+    /** 账号名（账号密码登录时记录，便于用户认出是哪个号）。密码永不落库。 */
+    val loginName: String? = null,
+    /** 第三方登录来源标识，如 "github"/"google"/"linuxdo"。 */
+    val oauthProvider: String? = null,
+    /** 最近一次登录完成时间（毫秒）。 */
+    val lastLoginAt: Long? = null
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -58,7 +66,9 @@ data class Account(
         return id == other.id && siteId == other.siteId && label == other.label &&
             enabled == other.enabled && userAgent == other.userAgent &&
             lastCheckinAt == other.lastCheckinAt && streakDays == other.streakDays &&
-            totalCount == other.totalCount && lastError == other.lastError
+            totalCount == other.totalCount && lastError == other.lastError &&
+            loginType == other.loginType && loginName == other.loginName &&
+            oauthProvider == other.oauthProvider && lastLoginAt == other.lastLoginAt
     }
 
     override fun hashCode(): Int = id.hashCode()
@@ -91,6 +101,26 @@ data class Setting(
     @PrimaryKey val key: String,
     val value: String
 )
+
+/**
+ * 账号登录方式：三种方式的终点都一样——拿到可用的 Cookie 密文。
+ * Cookie：用户粘贴或内置浏览器登录后抓取；账号密码：WebView 内填表提交；
+ * OAuth：WebView 内点第三方登录按钮完成跳转。密码与第三方凭据都不落库。
+ */
+object LoginType {
+    const val COOKIE = 0
+    const val PASSWORD = 1
+    const val OAUTH = 2
+
+    /** 脏值收敛：越界值一律回落为 COOKIE，避免外部导入的备份把 UI 带进未定义分支。 */
+    fun normalizedLoginType(value: Int): Int = value.takeIf { it == PASSWORD || it == OAUTH } ?: COOKIE
+
+    fun displayName(value: Int): String = when (normalizedLoginType(value)) {
+        PASSWORD -> "账号密码"
+        OAUTH -> "第三方登录"
+        else -> "Cookie"
+    }
+}
 
 object CheckinStatus {
     const val SUCCESS = "SUCCESS"

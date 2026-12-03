@@ -41,6 +41,39 @@ data class Fallback(
 )
 
 /**
+ * 第三方登录按钮：provider 是来源标识（github/google/linuxdo…），
+ * label 给人看，selector 是点了就等于「用这个方式登录」的元素。
+ * 只描述"点哪里"，不携带任何凭据。
+ */
+@Serializable
+data class OAuthButton(
+    val provider: String = "",
+    val label: String = "",
+    val selector: String = ""
+)
+
+/**
+ * 登录方式描述（可选）。有了它，账号密码登录可以在 WebView 里自动填表；
+ * 没有就退回人工：用户在内置浏览器里自己登，App 只负责抓 Cookie。
+ *
+ * 注意这里存的是**选择器**，不是凭据本身——密码只在内存里活一次，永不进规则、永不落库。
+ */
+@Serializable
+data class LoginSpec(
+    val usernameSelector: String = "",
+    val passwordSelector: String = "",
+    val submitSelector: String = "",
+    val oauthButtons: List<OAuthButton> = emptyList()
+) {
+    /** 三件套齐全才算"能自动填表"，缺一个就退回人工登录。 */
+    fun canAutoFill(): Boolean =
+        usernameSelector.isNotBlank() && passwordSelector.isNotBlank() && submitSelector.isNotBlank()
+
+    fun isEmpty(): Boolean =
+        usernameSelector.isBlank() && passwordSelector.isBlank() && submitSelector.isBlank() && oauthButtons.isEmpty()
+}
+
+/**
  * 规则 v1。用户可录制、手写或直接粘贴 JSON 得到同一结构。
  * 规则里绝不允许保存 Cookie/token，校验层会拒绝这些字段。
  */
@@ -56,7 +89,9 @@ data class Rule(
     val actions: List<RuleAction> = emptyList(),
     val result: ResultSpec = ResultSpec(),
     val fallback: Fallback = Fallback(),
-    val timeoutMs: Long = 15_000
+    val timeoutMs: Long = 15_000,
+    /** 可选：登录流程描述。缺省 null 表示纯人工登录，老规则不受影响。 */
+    val loginSpec: LoginSpec? = null
 ) {
     companion object {
         const val SCHEMA = 1

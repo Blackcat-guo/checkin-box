@@ -2,6 +2,7 @@ package com.checkinbox.backup
 
 import com.checkinbox.data.Account
 import com.checkinbox.data.AccountDao
+import com.checkinbox.data.LoginType
 import com.checkinbox.data.Site
 import com.checkinbox.data.SiteDao
 import com.checkinbox.diag.CrashLogger
@@ -127,7 +128,12 @@ class BackupService(
                         userAgent = incoming.userAgent,
                         lastCheckinAt = incoming.lastCheckinAt,
                         streakDays = incoming.streakDays,
-                        totalCount = incoming.totalCount
+                        totalCount = incoming.totalCount,
+                        // 换机后仍要知道这个号当初是怎么登进来的，便于提示用户用哪种方式重新登录。
+                        loginType = LoginType.normalizedLoginType(incoming.loginType),
+                        loginName = incoming.loginName,
+                        oauthProvider = incoming.oauthProvider,
+                        lastLoginAt = incoming.lastLoginAt
                     )
                 )
                 accountsAdded++
@@ -139,7 +145,12 @@ class BackupService(
                         userAgent = incoming.userAgent ?: current.userAgent,
                         lastCheckinAt = incoming.lastCheckinAt ?: current.lastCheckinAt,
                         streakDays = maxOf(current.streakDays, incoming.streakDays),
-                        totalCount = maxOf(current.totalCount, incoming.totalCount)
+                        totalCount = maxOf(current.totalCount, incoming.totalCount),
+                        // 登录相关字段：备份里有就以备份为准，没有（老备份）就保留本机现状。
+                        loginType = LoginType.normalizedLoginType(incoming.loginType),
+                        loginName = incoming.loginName ?: current.loginName,
+                        oauthProvider = incoming.oauthProvider ?: current.oauthProvider,
+                        lastLoginAt = incoming.lastLoginAt ?: current.lastLoginAt
                     )
                 )
                 accountsUpdated++
