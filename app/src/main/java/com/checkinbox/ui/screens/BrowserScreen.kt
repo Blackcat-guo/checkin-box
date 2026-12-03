@@ -53,7 +53,12 @@ fun BrowserScreen(
     recording: Boolean,
     onClose: () -> Unit,
     onPicked: (String, String) -> Unit,
-    onOpenInFirefox: (String) -> Unit
+    onOpenInFirefox: (String) -> Unit,
+    loginMode: Int = com.checkinbox.data.LoginType.COOKIE,
+    loginName: String = "",
+    password: String = "",
+    onPasswordConsumed: () -> Unit = {},
+    loginSpec: com.checkinbox.engine.LoginSpec? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -63,6 +68,7 @@ fun BrowserScreen(
     val browser = remember(generation) { BrowserController(context) }
     val palette = iosPalette()
     var loadFailed by remember(generation) { mutableStateOf(false) }
+    var fillError by remember(generation) { mutableStateOf(false) }
 
     DisposableEffect(generation) {
         if (recording) browser.installPicker { selector, text -> onPicked(selector, text) }
@@ -73,6 +79,22 @@ fun BrowserScreen(
         val ok = browser.load(site.url)
         loadFailed = !ok
         if (ok && recording) browser.startPicker()
+        // 账号密码登录：页面加载完成后按规则注入账号/密码并提交。
+        // 找不到输入框时不弹错，只给一条提示，用户仍可手动登录。
+        if (ok && loginMode == com.checkinbox.data.LoginType.PASSWORD && loginSpec != null) {
+            val fields = listOf(
+                com.checkinbox.domain.LoginFlow.LoginField(loginSpec.usernameSelector, loginName),
+                com.checkinbox.domain.LoginFlow.LoginField(loginSpec.passwordSelector, password),
+                com.checkinbox.domain.LoginFlow.LoginField(loginSpec.submitSelector, "", submit = true)
+            )
+            val script = com.checkinbox.domain.LoginFlow.fillScript(fields)
+            if (script.startsWith("MISS:")) {
+                fillError = true
+            } else {
+                val result = browser.eval(script)
+                if (result == "OK") onPasswordConsumed()
+            }
+        }
     }
 
     BackHandler { onClose() }
@@ -138,7 +160,12 @@ fun BrowserScreen(
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             Text(
-                if (recording) "在页面上点一下签到按钮，会自动生成选择器" else "登录完成后点「完成」，Cookie 会加密保存在本机",
+                when {
+                    fillError -> "没找到账号输入框，请在页面里手动登录后再点「完成」"
+                    recording -> "在页面上点一下签到按钮，会自动生成选择器"
+                    loginMode == com.checkinbox.data.LoginType.PASSWORD -> "账号密码已自动填入，请确认登录成功后点「完成」"
+                    else -> "登录完成后点「完成」，Cookie 会加密保存在本机"
+                },
                 fontSize = 12.sp,
                 color = palette.secondary
             )

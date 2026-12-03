@@ -41,6 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -158,6 +160,11 @@ fun SiteDetailScreen(
     var pendingDeleteSite by remember { mutableStateOf(false) }
     var showProxyDialog by remember { mutableStateOf(false) }
     var proxyNotice by remember { mutableStateOf<String?>(null) }
+    var showPasswordLogin by remember { mutableStateOf(false) }
+    var pendingLoginName by remember { mutableStateOf("") }
+    // 密码只活在这一屏的内存里：进 BrowserScreen 注入完立即清空，永不落库、不写日志。
+    var pendingPassword by remember { mutableStateOf("") }
+    var loginMode by remember { mutableStateOf(LoginType.COOKIE) }
 
     DisposableEffect(Unit) { onDispose { browser.destroy() } }
 
@@ -179,9 +186,16 @@ fun SiteDetailScreen(
                 recording = false
                 if (!cookie.isNullOrBlank()) {
                     // 保存 Cookie 失败（Keystore 失效等）不能穿出协程，否则整个进程被杀。
+                    // 按本次登录方式分流：账号密码登录记 loginName，其余走 Cookie。
+                    val mode = if (loginMode == LoginType.PASSWORD) LoginType.PASSWORD else LoginType.COOKIE
+                    val name = if (mode == LoginType.PASSWORD) pendingLoginName else ""
                     scope.launch {
                         runCatching {
-                            LoginSaver.save(accountDao, cookieCipher, site, cookie, loginType = LoginType.COOKIE)
+                            LoginSaver.save(
+                                accountDao, cookieCipher, site, cookie,
+                                loginType = mode,
+                                loginName = name
+                            )
                         }
                             .onFailure {
                                 CrashLogger.event("cookie", "登录后自动保存 Cookie 失败", it)
@@ -189,6 +203,9 @@ fun SiteDetailScreen(
                             }
                     }
                 }
+                pendingLoginName = ""
+                pendingPassword = ""
+                loginMode = LoginType.COOKIE
             },
             onPicked = { selector, _ ->
                 scope.launch {
@@ -211,7 +228,12 @@ fun SiteDetailScreen(
                     showRuleEditor = true
                 }
             },
-            onOpenInFirefox = { url -> openInFirefox(context, url, site.id) }
+            onOpenInFirefox = { url -> openInFirefox(context, url, site.id) },
+            loginMode = loginMode,
+            loginName = pendingLoginName,
+            password = pendingPassword,
+            onPasswordConsumed = { pendingPassword = "" },
+            loginSpec = ruleRepository.read(site)?.loginSpec
         )
         return
     }
@@ -325,6 +347,12 @@ fun SiteDetailScreen(
                 )
                 IosDivider()
                 IosRow(
+                    title = "账号密码登录",
+                    subtitle = "用站点账号登录，密码不会保存",
+                    onClick = { loginMode = LoginType.PASSWORD; showPasswordLogin = true }
+                )
+                IosDivider()
+                IosRow(
                     title = "用 Firefox 打开",
                     subtitle = "跳转系统浏览器完成验证码或第三方登录",
                     onClick = { openInFirefox(context, site.url, site.id) }
@@ -359,7 +387,15 @@ fun SiteDetailScreen(
                         IosRow(
                             title = account.label.ifBlank { "账号 " + account.id },
                             subtitle = buildString {
-                                append("累计 ").append(account.totalCount).append(" 次")
+                                // 徽标：本次登录态是怎么来的（Cookie / 账号 / 第三方）
+                                append(LoginType.displayName(account.loginType))
+                                if (account.loginType == LoginType.PASSWORD) {
+                                    account.loginName?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+                                }
+                                if (account.loginType == LoginType.OAUTH) {
+                                    account.oauthProvider?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+                                }
+                                append(" · 累计 ").append(account.totalCount).append(" 次")
                                 account.lastCheckinAt?.let { append(" · 上次 ").append(formatTime(it)) }
                             },
                             trailing = {
@@ -451,6 +487,22 @@ fun SiteDetailScreen(
                             proxyNotice = "Cookie 保存失败：" + (it.message ?: it.javaClass.simpleName)
                         }
                 }
+            }
+        )
+    }
+
+    if (showPasswordLogin) {
+        PasswordLoginSheet(
+            hasRule = ruleRepository.read(site)?.loginSpec != null,
+            onDismiss = { showPasswordLogin = false },
+            onConfirm = { name, pass ->
+                // 只留在内存：进浏览器注入后 BrowserScreen 回调把密码清空。
+                pendingLoginName = name
+                pendingPassword = pass
+                loginMode = LoginType.PASSWORD
+                showPasswordLogin = false
+                recording = false
+                showBrowser = true
             }
         )
     }
@@ -549,6 +601,83 @@ private fun AddAccountDialog(onDismiss: () -> Unit, onConfirm: (String, String) 
 }
 
 
+
+/**
+ * 账号密码登录。
+ *
+ * 安全约定（R6）：密码只在这个 Dialog 与 BrowserScreen 的注入之间以内存字符串存在，
+ * 注入完成后立即清空；不进 rememberSaveable、不写日志、不进 CrashLogger、不落库。
+ * 站点若没有 loginSpec（没有可用的账号/密码选择器），这里就直说，让用户去页面里手动登录。
+ */
+@Composable
+private fun PasswordLoginSheet(
+    hasRule: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    var reveal by remember { mutableStateOf(false) }
+    val palette = iosPalette()
+    val valid = name.isNotBlank() && pass.isNotEmpty()
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().background(palette.card, RoundedCornerShape(16.dp)).padding(20.dp)
+        ) {
+            Text("账号密码登录", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.text)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "在 App 内置浏览器里填写并提交，登录成功后会保存 Cookie。" +
+                    "密码只在内存里用一次，不会保存。",
+                fontSize = 12.sp,
+                color = palette.secondary
+            )
+            if (!hasRule) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "本站还没有登录规则，自动填表不可用；进入页面后请手动登录，再点「完成」保存。",
+                    fontSize = 12.sp,
+                    color = IosColors.Orange
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("账号 / 邮箱") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = pass,
+                onValueChange = { pass = it },
+                label = { Text("密码") },
+                singleLine = true,
+                visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    Text(
+                        if (reveal) "隐藏" else "显示",
+                        fontSize = 12.sp,
+                        color = IosColors.Blue,
+                        modifier = Modifier.clickable { reveal = !reveal }
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("取消", color = IosColors.Blue) }
+                TextButton(enabled = valid, onClick = { onConfirm(name.trim(), pass) }) {
+                    Text("登录", color = if (valid) IosColors.Blue else IosColors.Gray)
+                }
+            }
+        }
+    }
+}
 
 fun hostOf(url: String): String = runCatching {
     java.net.URI(url).host ?: url
