@@ -59,6 +59,7 @@ import com.checkinbox.ui.components.IosIcon
 import com.checkinbox.ui.components.PrimaryButton
 import com.checkinbox.ui.screens.LogsScreen
 import com.checkinbox.ui.screens.RuleLibraryScreen
+import com.checkinbox.ui.screens.SelfCheckScreen
 import com.checkinbox.ui.screens.SiteDetailScreen
 import com.checkinbox.ui.screens.SettingsScreen
 import com.checkinbox.ui.screens.SitesScreen
@@ -212,6 +213,8 @@ class MainActivity : FragmentActivity() {
         var autoLogin by rememberSaveable { mutableStateOf(false) }
         // 规则库是设置页进来的全屏子页，不占用 Tab。
         var ruleLibrary by rememberSaveable { mutableStateOf(false) }
+        // 稳定性自检同样是设置页进来的全屏子页。
+        var selfCheck by rememberSaveable { mutableStateOf(false) }
         val palette = iosPalette()
         val context = LocalContext.current
         val batchRunner = remember(app) {
@@ -261,6 +264,15 @@ class MainActivity : FragmentActivity() {
             return
         }
 
+        if (selfCheck) {
+            BackHandler { selfCheck = false }
+            SelfCheckScreen(
+                settings = app.settings,
+                onBack = { selfCheck = false }
+            )
+            return
+        }
+
         if (detailSiteId >= 0L) {
             BackHandler { detailSiteId = -1L }
             SiteDetailScreen(
@@ -290,7 +302,8 @@ class MainActivity : FragmentActivity() {
                         else -> SettingsScreen(
                             settings = app.settings,
                             backupService = app.backupService,
-                            onOpenRuleLibrary = { ruleLibrary = true }
+                            onOpenRuleLibrary = { ruleLibrary = true },
+                            onOpenSelfCheck = { selfCheck = true }
                         )
                     }
                 }

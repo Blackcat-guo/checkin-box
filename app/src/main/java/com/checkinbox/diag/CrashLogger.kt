@@ -9,6 +9,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
 import java.io.File
+
+import com.checkinbox.domain.DiagReports
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -213,4 +215,31 @@ object CrashLogger {
 
     private fun timeStamp(): String =
         SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+
+    data class ReportEntry(
+        val name: String,
+        val kind: String,
+        val sizeBytes: Long,
+        val modifiedAt: Long,
+        val summary: String,
+    )
+
+    /** 只读列举：扫描应用私有外置目录下的诊断报告，按 mtime 降序，最多 limit 条。 */
+    fun recentReports(context: Context, limit: Int = 20): List<ReportEntry> {
+        val dir = context.getExternalFilesDir(null) ?: context.filesDir
+        val files = dir.listFiles { f ->
+            f.isFile && f.name.startsWith(REPORT_PREFIX) && f.name.endsWith(".txt")
+        } ?: emptyArray()
+        val snapshots = files.map { f ->
+            DiagReports.FileSnapshot(
+                name = f.name,
+                sizeBytes = f.length(),
+                modifiedAt = f.lastModified(),
+                content = runCatching { f.readText() }.getOrDefault(""),
+            )
+        }
+        return DiagReports.recentReports(snapshots, limit).map { e ->
+            ReportEntry(e.name, e.kind, e.sizeBytes, e.modifiedAt, e.summary)
+        }
+    }
 }

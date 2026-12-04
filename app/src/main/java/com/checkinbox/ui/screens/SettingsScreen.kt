@@ -62,6 +62,7 @@ fun SettingsScreen(
     settings: SettingsStore,
     backupService: BackupService,
     onOpenRuleLibrary: () -> Unit,
+    onOpenSelfCheck: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -250,6 +251,16 @@ fun SettingsScreen(
                 title = "规则库",
                 subtitle = "查看/编辑每条规则，导入导出，整包备份",
                 onClick = onOpenRuleLibrary,
+                trailing = { Text("›", fontSize = 20.sp, color = palette.secondary) }
+            )
+        }
+
+        SectionHeader("诊断")
+        SectionCard {
+            IosRow(
+                title = "稳定性自检",
+                subtitle = "检查密钥、浏览器、通知与定时，查看崩溃与卡顿记录",
+                onClick = onOpenSelfCheck,
                 trailing = { Text("›", fontSize = 20.sp, color = palette.secondary) }
             )
         }
