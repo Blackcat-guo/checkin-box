@@ -89,6 +89,7 @@ class MainActivity : FragmentActivity() {
 
     /** 深链 checkinbox://auth 带回来的目标站点；由 Compose 侧消费后清空。 */
     private val authRequest = mutableStateOf<AuthDeepLink.Request?>(null)
+    private val notifySiteRequest = mutableStateOf<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -106,6 +107,7 @@ class MainActivity : FragmentActivity() {
         }
 
         handleAuthIntent(intent)
+        handleNotificationIntent(intent)
 
         // 进 App 先算一次全站代理计划：站点模式改动后不必等到下次加载页面才生效。
         // 失败不打扰用户（详情页/浏览器加载前都会再 ensure 一次并如实报错）。
@@ -118,7 +120,11 @@ class MainActivity : FragmentActivity() {
                     LockScreen(onUnlock = { requestUnlock() })
                 } else {
                     val request by authRequest
-                    MainTabs(app, request) { authRequest.value = null }
+                    val notifySite by notifySiteRequest
+                    MainTabs(app, request, notifySite) {
+                        authRequest.value = null
+                        notifySiteRequest.value = null
+                    }
                 }
             }
         }
@@ -143,6 +149,7 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleAuthIntent(intent)
+        handleNotificationIntent(intent)
     }
 
     /**
@@ -153,6 +160,11 @@ class MainActivity : FragmentActivity() {
     private fun handleAuthIntent(intent: Intent?) {
         val request = AuthDeepLink.parse(intent?.data?.toString()) ?: return
         authRequest.value = request
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        val id = intent?.getLongExtra(com.checkinbox.notify.CheckinNotifier.EXTRA_SITE_ID, -1L) ?: -1L
+        if (id > 0L) notifySiteRequest.value = id
     }
 
     private fun requestUnlock() {
@@ -190,7 +202,8 @@ class MainActivity : FragmentActivity() {
     private fun MainTabs(
         app: CheckinBoxApp,
         authRequest: AuthDeepLink.Request?,
-        onAuthConsumed: () -> Unit
+        notifySite: Long?,
+        onConsumed: () -> Unit
     ) {
         var tab by rememberSaveable { mutableIntStateOf(0) }
         // -1 表示不在详情页；用 Long 哨兵值是为了能直接进 rememberSaveable。
@@ -224,7 +237,16 @@ class MainActivity : FragmentActivity() {
                 autoLogin = true
                 tab = 0
             }
-            onAuthConsumed()
+            onConsumed()
+        }
+
+        // 通知点击带回来的站点：直接进站点 Tab 的详情页（不自动开浏览器）。
+        LaunchedEffect(notifySite) {
+            val siteId = notifySite ?: return@LaunchedEffect
+            detailSiteId = siteId
+            autoLogin = false
+            tab = 0
+            onConsumed()
         }
 
         if (ruleLibrary) {

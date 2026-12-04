@@ -1,6 +1,11 @@
 package com.checkinbox.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,14 +20,20 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,10 +42,11 @@ import com.checkinbox.data.CheckinLog
 import com.checkinbox.data.LogDao
 import com.checkinbox.data.SiteDao
 import com.checkinbox.domain.DayCount
+import com.checkinbox.domain.LogQuery
 import com.checkinbox.domain.Stats
-import com.checkinbox.ui.components.ConfirmDialog
 import com.checkinbox.ui.components.EmptyState
 import com.checkinbox.ui.components.IosDivider
+import com.checkinbox.ui.components.IosTextButton
 import com.checkinbox.ui.components.LargeTitle
 import com.checkinbox.ui.components.SectionCard
 import com.checkinbox.ui.components.SectionHeader
@@ -49,6 +61,9 @@ import java.time.format.DateTimeFormatter
 /** 热力图覆盖最近 12 周（84 天）。 */
 private const val HEATMAP_DAYS = 84
 private const val CELL = 15
+
+/** 明细筛选胶囊的顺序；与 LogQuery.filterForLabel 一一对应。 */
+private val FILTER_LABELS = listOf("全部", "成功", "已签", "失败", "需登录", "未知", "跳过")
 
 @Composable
 fun LogsScreen(logDao: LogDao, siteDao: SiteDao, modifier: Modifier = Modifier) {
@@ -65,6 +80,28 @@ fun LogsScreen(logDao: LogDao, siteDao: SiteDao, modifier: Modifier = Modifier) 
     val days = remember(logs, today) { Stats.daily(logs, zone, today.toEpochDay(), HEATMAP_DAYS) }
     val streak = remember(logs, today) { Stats.streakDays(logs, zone, today.toEpochDay()) }
     val todayDone = remember(logs, today) { Stats.todayDoneSites(logs, zone, today.toEpochDay()) }
+
+    // 筛选与导出：只影响「明细」列表，热力图与统计始终基于全部记录。
+    val context = LocalContext.current
+    var filterLabel by rememberSaveable { mutableStateOf("全部") }
+    val filterStatus = remember(filterLabel) { LogQuery.filterForLabel(filterLabel) }
+    val filteredLogs = remember(logs, filterStatus) {
+        logs.filter { LogQuery.statusMatches(it.status, filterStatus) }
+    }
+    var pendingCsv by remember { mutableStateOf("") }
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            val payload = pendingCsv
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(payload.toByteArray(Charsets.UTF_8))
+                }
+            }
+        }
+        pendingCsv = ""
+    }
 
     LazyColumn(modifier.fillMaxSize().statusBarsPadding()) {
         item { LargeTitle("记录") }
@@ -108,12 +145,77 @@ fun LogsScreen(logDao: LogDao, siteDao: SiteDao, modifier: Modifier = Modifier) 
                 )
             }
         } else {
-            item { SectionHeader("明细") }
-            items(logs, key = { it.id }) { log ->
-                LogCard(log, siteNames[log.siteId] ?: "已删除的站点")
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FILTER_LABELS.forEach { label ->
+                            FilterPill(
+                                text = label,
+                                selected = label == filterLabel,
+                                onClick = { filterLabel = label }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    IosTextButton(
+                        text = "导出 CSV",
+                        onClick = {
+                            pendingCsv = LogQuery.toCsv(filteredLogs, siteNames) { ts -> formatTime(ts) }
+                            exportLauncher.launch(
+                                "checkinbox-logs-" + LocalDate.now(zone).toString() + ".csv"
+                            )
+                        }
+                    )
+                }
+            }
+            item { SectionHeader("明细 · " + filteredLogs.size + " 条") }
+            if (filteredLogs.isEmpty()) {
+                item {
+                    EmptyState(
+                        title = "没有「" + filterLabel + "」的记录",
+                        hint = "切换到「全部」看看",
+                        modifier = Modifier.padding(top = 24.dp)
+                    )
+                }
+            } else {
+                items(filteredLogs, key = { it.id }) { log ->
+                    LogCard(log, siteNames[log.siteId] ?: "已删除的站点")
+                }
             }
             item { Spacer(Modifier.height(24.dp)) }
         }
+    }
+}
+
+/** iOS 风格分段胶囊：选中蓝底白字，无 Material 波纹。 */
+@Composable
+private fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
+    val palette = iosPalette()
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) IosColors.Blue else palette.card)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = text,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            color = if (selected) Color.White else palette.text
+        )
     }
 }
 

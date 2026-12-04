@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.app.PendingIntent
+import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.checkinbox.R
@@ -23,6 +25,7 @@ import com.checkinbox.domain.BatchItem
 object CheckinNotifier {
 
     const val CHANNEL_ID = "daily_checkin"
+    const val EXTRA_SITE_ID = "com.checkinbox.extra.SITE_ID"
     private const val NOTIFICATION_ID = 2001
 
     fun canPost(context: Context): Boolean {
@@ -48,11 +51,21 @@ object CheckinNotifier {
         }.onFailure { CrashLogger.event("notify", "通知渠道创建失败", it) }
     }
 
-    fun post(context: Context, title: String, text: String) {
+    fun post(context: Context, title: String, text: String, siteId: Long? = null) {
         runCatching {
             if (!canPost(context)) return
             ensureChannel(context)
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val intent = Intent(context, com.checkinbox.MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (siteId != null && siteId > 0L) putExtra(EXTRA_SITE_ID, siteId)
+            }
+            val pending = PendingIntent.getActivity(
+                context,
+                NOTIFICATION_ID,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle(title)
@@ -60,6 +73,7 @@ object CheckinNotifier {
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
+                .setContentIntent(pending)
                 .build()
             manager.notify(NOTIFICATION_ID, notification)
         }.onFailure { CrashLogger.event("notify", "结果通知发送失败", it) }
@@ -87,6 +101,7 @@ object CheckinNotifier {
         } else {
             parts.joinToString(" · ") + "\n需要处理：" + attention.joinToString("、")
         }
-        post(context, "签到完成", text)
+        val attentionSiteId = items.firstOrNull { it.status == CheckinStatus.NEED_LOGIN || it.status == CheckinStatus.FAILED }?.siteId
+        post(context, "签到完成", text, attentionSiteId)
     }
 }
