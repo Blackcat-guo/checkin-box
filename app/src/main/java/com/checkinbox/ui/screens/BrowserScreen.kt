@@ -40,6 +40,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.checkinbox.data.Site
 import com.checkinbox.ui.theme.IosColors
 import com.checkinbox.ui.theme.iosPalette
+import com.checkinbox.domain.LoginFlow.LoginField
 import com.checkinbox.webview.BrowserController
 import kotlinx.coroutines.launch
 
@@ -58,7 +59,8 @@ fun BrowserScreen(
     loginName: String = "",
     password: String = "",
     onPasswordConsumed: () -> Unit = {},
-    loginSpec: com.checkinbox.engine.LoginSpec? = null
+    loginSpec: com.checkinbox.engine.LoginSpec? = null,
+    oauthSelector: String = ""
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -69,6 +71,7 @@ fun BrowserScreen(
     val palette = iosPalette()
     var loadFailed by remember(generation) { mutableStateOf(false) }
     var fillError by remember(generation) { mutableStateOf(false) }
+    var oauthMiss by remember(generation) { mutableStateOf(false) }
 
     DisposableEffect(generation) {
         if (recording) browser.installPicker { selector, text -> onPicked(selector, text) }
@@ -83,9 +86,9 @@ fun BrowserScreen(
         // 找不到输入框时不弹错，只给一条提示，用户仍可手动登录。
         if (ok && loginMode == com.checkinbox.data.LoginType.PASSWORD && loginSpec != null) {
             val fields = listOf(
-                com.checkinbox.domain.LoginFlow.LoginField(loginSpec.usernameSelector, loginName),
-                com.checkinbox.domain.LoginFlow.LoginField(loginSpec.passwordSelector, password),
-                com.checkinbox.domain.LoginFlow.LoginField(loginSpec.submitSelector, "", submit = true)
+                LoginField(loginSpec.usernameSelector, loginName),
+                LoginField(loginSpec.passwordSelector, password),
+                LoginField(loginSpec.submitSelector, "", submit = true)
             )
             val script = com.checkinbox.domain.LoginFlow.fillScript(fields)
             if (script.startsWith("MISS:")) {
@@ -94,6 +97,12 @@ fun BrowserScreen(
                 val result = browser.eval(script)
                 if (result == "OK") onPasswordConsumed()
             }
+        }
+        // 第三方登录：规则里记了提供商按钮就替用户点开，授权页由用户自己完成。
+        // 找不到按钮不报错，只提示一句。
+        if (ok && loginMode == com.checkinbox.data.LoginType.OAUTH && oauthSelector.isNotBlank()) {
+            val r = browser.eval(com.checkinbox.domain.LoginFlow.clickScript(oauthSelector))
+            if (r.startsWith("MISS:")) oauthMiss = true
         }
     }
 
@@ -162,8 +171,10 @@ fun BrowserScreen(
             Text(
                 when {
                     fillError -> "没找到账号输入框，请在页面里手动登录后再点「完成」"
+                    oauthMiss -> "没找到第三方登录按钮，请在页面里手动点一下登录"
                     recording -> "在页面上点一下签到按钮，会自动生成选择器"
                     loginMode == com.checkinbox.data.LoginType.PASSWORD -> "账号密码已自动填入，请确认登录成功后点「完成」"
+                    loginMode == com.checkinbox.data.LoginType.OAUTH -> "第三方登录完成后点「完成」，Cookie 会自动加密保存"
                     else -> "登录完成后点「完成」，Cookie 会加密保存在本机"
                 },
                 fontSize = 12.sp,

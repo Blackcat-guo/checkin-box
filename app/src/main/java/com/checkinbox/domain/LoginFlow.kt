@@ -67,6 +67,22 @@ object LoginFlow {
     }
 
     /**
+     * 生成「点一下某个元素」的脚本。用于第三方登录：先点开提供商按钮，再让用户在弹出的授权页里自己完成。
+     * 执行结果："OK" 已触发；"MISS:<selector>" 没找到元素。
+     */
+    fun clickScript(selector: String): String {
+        if (selector.isBlank()) return "''"
+        return "(function(){" +
+            "var s=" + jsString(selector) + ";" +
+            "var el=document.querySelector(s);" +
+            "if(!el) return 'MISS:'+s;" +
+            "try{ el.scrollIntoView({block:'center'}); }catch(e){}" +
+            "try{ el.click(); }catch(e){ return 'MISS:'+s; }" +
+            "return 'OK';" +
+            "})()"
+    }
+
+    /**
      * 页面看起来像已登录吗？两个信号同时用：
      * 命中「还在登录页」的关键词就更保守地判否，避免把登录页的 login 当成已登录。
      */

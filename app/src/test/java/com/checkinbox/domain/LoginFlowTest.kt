@@ -121,4 +121,26 @@ class LoginFlowTest {
         assertEquals("\"a\\u003cb\\u003e\"", LoginFlow.jsString("a<b>"))
         assertEquals("\"a\\u2028b\"", LoginFlow.jsString("a\u2028b"))
     }
+
+    @Test
+    fun clickScript_blankSelector_returnsEmptyJsString() {
+        assertEquals("''", LoginFlow.clickScript(""))
+        assertEquals("''", LoginFlow.clickScript("   "))
+    }
+
+    @Test
+    fun clickScript_returnsContract() {
+        val js = LoginFlow.clickScript("#login-github")
+        assertTrue(js.startsWith("(function(){"))
+        assertTrue(js.contains("document.querySelector"))
+        assertTrue(js.contains("'MISS:'+s"))
+        assertTrue(js.contains("return 'OK';"))
+        assertTrue(js.endsWith("})()"))
+    }
+
+    @Test
+    fun clickScript_escapesSelector() {
+        val js = LoginFlow.clickScript("a[data-x=\"1\"]")
+        assertTrue(js.contains("a[data-x=\\\"1\\\"]"))
+    }
 }

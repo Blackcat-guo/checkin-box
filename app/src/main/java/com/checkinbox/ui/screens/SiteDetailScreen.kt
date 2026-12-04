@@ -165,6 +165,9 @@ fun SiteDetailScreen(
     // 密码只活在这一屏的内存里：进 BrowserScreen 注入完立即清空，永不落库、不写日志。
     var pendingPassword by remember { mutableStateOf("") }
     var loginMode by remember { mutableStateOf(LoginType.COOKIE) }
+    var showOauthLogin by remember { mutableStateOf(false) }
+    var pendingOauthProvider by remember { mutableStateOf("") }
+    var pendingOauthSelector by remember { mutableStateOf("") }
 
     DisposableEffect(Unit) { onDispose { browser.destroy() } }
 
@@ -186,15 +189,21 @@ fun SiteDetailScreen(
                 recording = false
                 if (!cookie.isNullOrBlank()) {
                     // 保存 Cookie 失败（Keystore 失效等）不能穿出协程，否则整个进程被杀。
-                    // 按本次登录方式分流：账号密码登录记 loginName，其余走 Cookie。
-                    val mode = if (loginMode == LoginType.PASSWORD) LoginType.PASSWORD else LoginType.COOKIE
+                    // 按本次登录方式分流：账号密码记 loginName，第三方记 oauthProvider，其余走 Cookie。
+                    val mode = when (loginMode) {
+                        LoginType.PASSWORD -> LoginType.PASSWORD
+                        LoginType.OAUTH -> LoginType.OAUTH
+                        else -> LoginType.COOKIE
+                    }
                     val name = if (mode == LoginType.PASSWORD) pendingLoginName else ""
+                    val provider = if (mode == LoginType.OAUTH) pendingOauthProvider else ""
                     scope.launch {
                         runCatching {
                             LoginSaver.save(
                                 accountDao, cookieCipher, site, cookie,
                                 loginType = mode,
-                                loginName = name
+                                loginName = name,
+                                oauthProvider = provider
                             )
                         }
                             .onFailure {
@@ -205,6 +214,8 @@ fun SiteDetailScreen(
                 }
                 pendingLoginName = ""
                 pendingPassword = ""
+                pendingOauthProvider = ""
+                pendingOauthSelector = ""
                 loginMode = LoginType.COOKIE
             },
             onPicked = { selector, _ ->
@@ -233,7 +244,8 @@ fun SiteDetailScreen(
             loginName = pendingLoginName,
             password = pendingPassword,
             onPasswordConsumed = { pendingPassword = "" },
-            loginSpec = ruleRepository.read(site)?.loginSpec
+            loginSpec = ruleRepository.read(site)?.loginSpec,
+            oauthSelector = pendingOauthSelector
         )
         return
     }
@@ -353,6 +365,12 @@ fun SiteDetailScreen(
                 )
                 IosDivider()
                 IosRow(
+                    title = "用第三方账号登录",
+                    subtitle = "GitHub / Google 等，登录成功后自动保存",
+                    onClick = { loginMode = LoginType.OAUTH; showOauthLogin = true }
+                )
+                IosDivider()
+                IosRow(
                     title = "用 Firefox 打开",
                     subtitle = "跳转系统浏览器完成验证码或第三方登录",
                     onClick = { openInFirefox(context, site.url, site.id) }
@@ -372,7 +390,7 @@ fun SiteDetailScreen(
                 SectionHeader("本次结果")
                 SectionCard {
                     IosRow(
-                        title = result.message.ifBlank { "已执行" },
+                        title = result.message?.ifBlank { "已执行" } ?: "已执行",
                         trailing = { StatusPill(result.status) }
                     )
                 }
@@ -507,6 +525,21 @@ fun SiteDetailScreen(
         )
     }
 
+    if (showOauthLogin) {
+        OAuthLoginSheet(
+            buttons = ruleRepository.read(site)?.loginSpec?.oauthButtons.orEmpty(),
+            onDismiss = { showOauthLogin = false },
+            onConfirm = { provider, selector ->
+                pendingOauthProvider = provider
+                pendingOauthSelector = selector
+                loginMode = LoginType.OAUTH
+                showOauthLogin = false
+                recording = false
+                showBrowser = true
+            }
+        )
+    }
+
     if (pendingDeleteSite) {
         ConfirmDialog(
             title = "删除「" + site.name + "」？",
@@ -551,7 +584,7 @@ private fun LogLine(log: CheckinLog) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(log.message.ifBlank { log.status }, fontSize = 15.sp, color = palette.text, maxLines = 2)
+            Text(log.message?.ifBlank { log.status } ?: log.status, fontSize = 15.sp, color = palette.text, maxLines = 2)
             Text(formatTime(log.ts), fontSize = 12.sp, color = palette.secondary)
         }
         StatusPill(log.status)
@@ -674,6 +707,50 @@ private fun PasswordLoginSheet(
                 TextButton(enabled = valid, onClick = { onConfirm(name.trim(), pass) }) {
                     Text("登录", color = if (valid) IosColors.Blue else IosColors.Gray)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OAuthLoginSheet(
+    buttons: List<com.checkinbox.engine.OAuthButton>,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit
+) {
+    val palette = iosPalette()
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().background(palette.card, RoundedCornerShape(16.dp)).padding(20.dp)
+        ) {
+            Text("第三方账号登录", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.text)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "只替你点开第三方登录按钮，授权流程请在页面里自己完成；" +
+                    "完成后点「完成」保存 Cookie。",
+                fontSize = 12.sp,
+                color = palette.secondary
+            )
+            if (buttons.isEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "本站规则里没有登记第三方登录按钮，可以直接在页面里手动登录，完成后点「完成」。",
+                    fontSize = 12.sp,
+                    color = IosColors.Orange
+                )
+            } else {
+                Spacer(Modifier.height(8.dp))
+                buttons.forEach { button ->
+                    IosRow(
+                        title = button.label.ifBlank { button.provider },
+                        subtitle = button.provider,
+                        onClick = { onConfirm(button.provider, button.selector) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("取消", color = IosColors.Blue) }
             }
         }
     }
