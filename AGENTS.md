@@ -110,7 +110,7 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
 - 三 Tab：站点 / 记录 / 设置；分组卡片列表、胶囊开关、无 FAB、无 Material 波纹。
 - 文案用中文；数字（今日 x/y、连续天数）必须从数据派生，不硬编码。
 
-## 10. 当前状态（更新于 R7 收尾 / 0.8.0，2026-12-04）
+## 10. 当前状态（更新于 R8 收尾 / 0.8.0，2026-12-05）
 
 - **R1 骨架**：完成。三 Tab、Room、Keystore 加密、生物识别、iOS 组件库、CI。
 - **R2 单站闭环**：完成。内置 WebView 登录与 Cookie 加密入库、Firefox/Custom Tabs 跳转 + 深链 `checkinbox://auth` 回跳（`AuthDeepLink` 纯 JVM 解析、`FirefoxLauncher.callbackUrl` 供站点/用户手动跳转）、规则三入口（录制/表单/JSON）、单站签到执行。
@@ -144,10 +144,14 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
   - **B2 站内节奏**：`Site.minIntervalMinutes`（0 = 不限，上限 10080 分钟）/ `Site.actionDelayMs`（上限 5000ms，默认 800），Room `version = 4` + `MIGRATION_3_4`。`domain/PacePolicy.kt` 收敛校验与文案；`BatchCheckinRunner` 每站前过闸门，未到间隔直接记 `SKIPPED`；`CheckinRunner` 每个动作之间 `delay(actionDelayMs)`。
   - **B3 记录与通知闭环**：`CheckinNotifier` 汇总通知带 `PendingIntent`（`FLAG_IMMUTABLE`）+ `EXTRA_SITE_ID`，点开直达该站；`MainActivity` 读 extra 切到站点 Tab 并打开详情。`domain/LogQuery.kt` 做状态筛选映射与 CSV 序列化（BOM + 转义，站点已删回落「已删除的站点」）；`LogsScreen` 加筛选胶囊（全部/成功/已签/失败/需登录/未知/跳过）与「导出 CSV」（SAF 写 `Download/DSH-Go/`）。
   - **B4 收尾**：版本 0.8.0 / `versionCode 5`；DESIGN §11 里程碑补 R5/R6/R7；本文件同步；全量回归 + 双 APK 核对。
-- **验收数字（2026-12-04 16:38 本机真实产物，0.8.0 / versionCode 5）**：
-  - `:app:testDebugUnitTest` `BUILD SUCCESSFUL`，**196 tests / 0 failures / 0 errors / 0 skipped**（24 个测试类）。
-  - `:app:assembleDebug` → `app-debug.apk = 12,935,202 字节`，sha256 `c00a8e3ba29b0196c09cf5bdc2fbc167c40e7543cb3db71b596609c2e365c718`。
-  - `:app:assembleRelease`（R8 + shrinkResources + lintVital）→ `app-release.apk = 2,132,836 字节（≈2.03MB）`，sha256 `8b6a14590df89b7d747fb08dfbde5c5888f255d15153e09241f1970b1f2f87cb`，满足 DESIGN §13「release < 15MB」。
+- **R8 三批（0.8.0 / versionCode 5）**：完成。记录见 `docs/R8-开发记录.md`；三批各自独立编译与验收。
+  - **R8-A 启发式打分改进**（`a306afe`）：`engine/HeuristicScorer.kt` 在原有加分之外补三类刹车——已签到文案（已签到 / 已签 / 已完成 / 已领取 / 明天再来…）不给关键词分并倒扣 45；负向词（登录 / 注册 / 续费 / 支付 / 搜索…）倒扣 40；长文案（>16 字）关键词只给 20 分并倒扣 30。常量全部具名。新增 `engine/HeuristicScorerFixtureTest.kt` + `app/src/test/resources/heuristic-fixtures.json`（8 个离线场景）固定「该选谁 / 该拒选」。
+  - **R8-B 记录页闭环**（`f642136`）：按站点筛选 + 按日分组 + 导出 CSV 反馈 + 清空记录；`domain/LogQuery.kt` 扩纯函数，`data/Daos.kt` 补查询，`LogsScreen.kt` 改造列表。
+  - **R8-C 稳定性自检**（`0252a89`）：新增 `domain/DiagReports.kt`（`kindFromName` / `scrub` 逐行过滤凭据 / `summarize` / `recentReports`）与 `domain/SelfCheck.kt`（六项判定 OK/WARN/FAIL）；`diag/CrashLogger.kt` 加 `recentReports(context, limit)`；设置页「诊断 → 稳定性自检」进入 `SelfCheckScreen`，列出六项状态与最近诊断记录，`MainActivity` 用 `rememberSaveable` + `BackHandler` 整页切换。
+- **验收数字（2026-12-05 01:30 本机真实产物，0.8.0 / versionCode 5，含 R8）**：
+  - `:app:testDebugUnitTest` `BUILD SUCCESSFUL`，**27 个测试类 / 215 tests / 0 failures / 0 errors / 0 skipped**。
+  - `:app:assembleDebug` → `app-debug.apk = 13,249,348 字节`，sha256 `d5252d136b48a91f87c23f712ff6b7174f14cb75f3ce712e44f0eacf871d51ae`。
+  - `:app:assembleRelease`（R8 + shrinkResources + lintVital）→ `app-release.apk = 2,151,092 字节（≈2.05MB）`，sha256 `a3fcdb9d66d56506d38eed20ccc0f12ba055c1485c4f750f609a5cfb845c775a`，满足 DESIGN §13「release < 15MB」。
   - `aapt2 dump badging app-release.apk` → `versionCode='5' versionName='0.8.0'`。
 - **未做/待定**：两站真机验收（需用户手机登录态）、代理分流真机验收、CrashLogger 版装机取证、CBOX1 修复后的真机复测、每站独立间隔与随机延迟、启发式 L2 在真实站点的命中率调优、规则市场。
 - **远端**：`origin = https://github.com/Blackcat-guo/checkin-box.git`（公开仓库，2026-12-02 建，已推 `8d4ac30`）。推送需要带 `workflow` scope 的 token——仓库含 `.github/workflows/build.yml`，缺 scope 会被 GitHub 拒绝。
