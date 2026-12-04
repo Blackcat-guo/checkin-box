@@ -112,6 +112,9 @@ object LoginFlow {
         }
     }
 
+    /** 读取当前页面正文文本的 JS 脚本，供「完成」时判断页面是否还像登录页。 */
+    const val PAGE_TEXT: String = "(function(){var t=document.body?document.body.innerText:'';return t?t.substring(0,4000):''})()"
+
     /** JS 字符串字面量转义：反斜杠、引号、换行与 U+2028/2029 都要处理，否则脚本语法错。 */
     fun jsString(raw: String): String {
         val sb = StringBuilder(raw.length + 8)

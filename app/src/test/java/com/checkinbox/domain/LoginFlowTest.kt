@@ -143,4 +143,15 @@ class LoginFlowTest {
         val js = LoginFlow.clickScript("a[data-x=\"1\"]")
         assertTrue(js.contains("a[data-x=\\\"1\\\"]"))
     }
+
+    @Test
+    fun pageText_readsBodyInnerTextAndTruncates() {
+        // 完成登录前用它取页面文字，再交给 detectLoginHint 判断是否还停在登录页。
+        val js = LoginFlow.PAGE_TEXT
+        assertTrue(js.isNotEmpty())
+        assertTrue(js.contains("document.body"))
+        assertTrue(js.contains("innerText"))
+        // 截断长度必须小于 WebView eval 的体量上限，避免把整页 HTML 拖回主线程。
+        assertTrue(js.contains("4000"))
+    }
 }

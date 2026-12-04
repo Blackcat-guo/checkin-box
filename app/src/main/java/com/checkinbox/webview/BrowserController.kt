@@ -2,6 +2,7 @@ package com.checkinbox.webview
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
@@ -33,6 +34,9 @@ class BrowserController(context: Context) {
     private var pageDone: CompletableDeferred<Unit>? = null
     private var pickHandler: ((String, String) -> Unit)? = null
 
+    /** OAuth 授权页跳第三方 scheme 时回调，UI 用来提示「已跳转外部应用，回来点完成」。 */
+    var onExternalJump: (() -> Unit)? = null
+
     /** 渲染进程被系统杀掉后，这个 WebView 实例已经不可用，后续操作直接短路成失败。 */
     @Volatile
     private var rendererGone: Boolean = false
@@ -42,6 +46,20 @@ class BrowserController(context: Context) {
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 pageDone?.complete(Unit)
+            }
+
+            // OAuth 登录经常跳到第三方授权页（非 http/https scheme，例如 oauth2:// 或自定义
+            // scheme 回调）。系统 WebView 无法渲染这类 scheme，直接返回 true 表示我们接管，
+            // 并把它交给系统 ACTION_VIEW 外跳，用户去系统浏览器/对应 App 完成授权后回来。
+            override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                val url = request?.url?.toString() ?: return false
+                return openExternallyIfNeeded(url)
+            }
+
+            // 老版本 WebView 走这里（请求没有 WebResourceRequest 对象时）。
+            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                val u = url ?: return false
+                return openExternallyIfNeeded(u)
             }
 
             // 渲染进程被系统回收/崩溃时若返回 false，系统会把整个 App 进程一起杀掉，
@@ -139,6 +157,22 @@ class BrowserController(context: Context) {
 
     suspend fun flushCookies() = withContext(Dispatchers.Main) {
         CookieManager.getInstance().flush()
+    }
+
+    /**
+     * 判断 URL 是否是 OAuth 第三方授权页的自定义 scheme（非 http/https）。
+     * 是则交给系统 ACTION_VIEW 外跳，用户去系统浏览器/对应 App 完成授权后回来；
+     * 并通知 UI（onExternalJump）显示「已跳转外部应用，回来点完成」提示。
+     * 返回 true 表示我们已接管该 URL（WebView 不再加载它）。
+     */
+    private fun openExternallyIfNeeded(url: String): Boolean {
+        if (!ExternalScheme.isExternal(url)) return false
+        val scheme = url.substringBefore(':').lowercase()
+        val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+        runCatching { appContext.startActivity(intent) }
+            .onFailure { CrashLogger.event("webview", "外部 scheme 外跳失败 scheme=" + scheme, it) }
+        onExternalJump?.invoke()
+        return true
     }
 
     fun destroy() {

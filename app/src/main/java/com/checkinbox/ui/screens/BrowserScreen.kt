@@ -72,8 +72,14 @@ fun BrowserScreen(
     var loadFailed by remember(generation) { mutableStateOf(false) }
     var fillError by remember(generation) { mutableStateOf(false) }
     var oauthMiss by remember(generation) { mutableStateOf(false) }
+    // OAuth 授权页常跳第三方 scheme，BrowserController 会外跳。这里记录一次，提示用户回来继续。
+    var externalJump by remember(generation) { mutableStateOf(false) }
+    // 「完成」时如果页面看起来还是登录页，弹二次确认，避免把未登录的 Cookie 存进去。
+    var confirmSave by remember(generation) { mutableStateOf(false) }
+    var saving by remember(generation) { mutableStateOf(false) }
 
     DisposableEffect(generation) {
+        browser.onExternalJump = { externalJump = true }
         if (recording) browser.installPicker { selector, text -> onPicked(selector, text) }
         onDispose { browser.destroy() }
     }
@@ -170,6 +176,7 @@ fun BrowserScreen(
         ) {
             Text(
                 when {
+                    externalJump -> "已跳转到外部应用完成授权，返回本页后点「完成」"
                     fillError -> "没找到账号输入框，请在页面里手动登录后再点「完成」"
                     oauthMiss -> "没找到第三方登录按钮，请在页面里手动点一下登录"
                     recording -> "在页面上点一下签到按钮，会自动生成选择器"
@@ -195,11 +202,49 @@ fun BrowserScreen(
                         .weight(1f)
                         .height(44.dp)
                         .background(IosColors.Blue, RoundedCornerShape(12.dp))
-                        .clickableNoRipple { scope.launch { browser.flushCookies(); onClose() } },
+                        .clickableNoRipple {
+                            if (saving) return@clickableNoRipple
+                            scope.launch {
+                                saving = true
+                                // 完成时先看当前页面是否还像登录页：若是，先问用户确认再存。
+                                val text = browser.eval(com.checkinbox.domain.LoginFlow.PAGE_TEXT)
+                                if (com.checkinbox.domain.LoginFlow.detectLoginHint(text) != null) {
+                                    saving = false
+                                    confirmSave = true
+                                } else {
+                                    browser.flushCookies()
+                                    saving = false
+                                    onClose()
+                                }
+                            }
+                        },
                     contentAlignment = Alignment.Center
                 ) { Text("完成", color = androidx.compose.ui.graphics.Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
             }
         }
+    }
+
+    // 页面看起来还是登录页时，问用户是否仍要保存。
+    if (confirmSave) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmSave = false },
+            title = { Text("页面看起来还没登录", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            text = { Text("当前页面仍像登录页，可能是登录没有成功。仍要把现在的 Cookie 保存下来吗？", fontSize = 14.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmSave = false
+                    scope.launch {
+                        saving = true
+                        browser.flushCookies()
+                        saving = false
+                        onClose()
+                    }
+                }) { Text("仍要保存", color = IosColors.Red, fontSize = 15.sp) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSave = false }) { Text("返回登录", color = IosColors.Blue, fontSize = 15.sp) }
+            }
+        )
     }
 }
 
