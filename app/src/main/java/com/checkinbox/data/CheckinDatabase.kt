@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Site::class, Account::class, CheckinLog::class, Setting::class],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class CheckinDatabase : RoomDatabase() {
@@ -44,9 +44,20 @@ abstract class CheckinDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v3 → v4：站内节奏（最小间隔 / 动作停顿）。两列都 NOT NULL DEFAULT，
+         * 老站点升级后 minIntervalMinutes=0（不限制）、actionDelayMs=800（默认人味停顿）。
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sites ADD COLUMN minIntervalMinutes INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sites ADD COLUMN actionDelayMs INTEGER NOT NULL DEFAULT 800")
+            }
+        }
+
         fun build(context: Context): CheckinDatabase =
             Room.databaseBuilder(context, CheckinDatabase::class.java, "checkin-box.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

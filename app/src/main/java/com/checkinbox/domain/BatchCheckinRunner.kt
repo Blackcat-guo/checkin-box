@@ -73,6 +73,18 @@ class BatchCheckinRunner(
                     return@forEachIndexed
                 }
 
+                // 站内节奏：距上次签到不足最小间隔时直接跳过，不打扰站点也不浪费一次登录态。
+                val paceSkip = PacePolicy.skipReason(
+                    lastRunAt = site.lastRunAt,
+                    minIntervalMinutes = PacePolicy.minIntervalMinutes(site.minIntervalMinutes),
+                    now = System.currentTimeMillis()
+                )
+                if (paceSkip != null) {
+                    items += BatchItem(site.id, site.name, CheckinStatus.SKIPPED, paceSkip)
+                    onProgress(BatchProgress(index + 1, sites.size, null, items.toList()))
+                    return@forEachIndexed
+                }
+
                 val result = checkinWithRetry(site, browser)
                 items += BatchItem(site.id, site.name, result.status, result.message)
                 onProgress(BatchProgress(index + 1, sites.size, null, items.toList()))

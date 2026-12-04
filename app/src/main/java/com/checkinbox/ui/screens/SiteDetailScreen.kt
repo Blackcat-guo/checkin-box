@@ -61,6 +61,7 @@ import com.checkinbox.data.SiteDao
 import com.checkinbox.domain.CheckinService
 import com.checkinbox.diag.CrashLogger
 import com.checkinbox.domain.LoginSaver
+import com.checkinbox.domain.PacePolicy
 import com.checkinbox.domain.RuleRepository
 import com.checkinbox.engine.CheckinResult
 import com.checkinbox.engine.Rule
@@ -159,6 +160,7 @@ fun SiteDetailScreen(
     var showAddAccount by remember { mutableStateOf(false) }
     var pendingDeleteSite by remember { mutableStateOf(false) }
     var showProxyDialog by remember { mutableStateOf(false) }
+    var showPaceDialog by remember { mutableStateOf(false) }
     var proxyNotice by remember { mutableStateOf<String?>(null) }
     var showPasswordLogin by remember { mutableStateOf(false) }
     var pendingLoginName by remember { mutableStateOf("") }
@@ -301,6 +303,39 @@ fun SiteDetailScreen(
                         )
                     },
                     onClick = { showProxyDialog = true }
+                )
+            }
+
+            SectionHeader("签到节奏")
+            SectionCard {
+                IosRow(
+                    title = "最小签到间隔",
+                    subtitle = if (PacePolicy.minIntervalMinutes(site.minIntervalMinutes) <= 0) {
+                        "不限制，每次都会签到"
+                    } else {
+                        "距上次不足 " + PacePolicy.durationText(site.minIntervalMinutes) + " 时跳过"
+                    },
+                    trailing = {
+                        Text(
+                            if (PacePolicy.minIntervalMinutes(site.minIntervalMinutes) <= 0) "不限" else PacePolicy.durationText(site.minIntervalMinutes),
+                            fontSize = 14.sp,
+                            color = IosColors.Blue
+                        )
+                    },
+                    onClick = { showPaceDialog = true }
+                )
+                IosDivider()
+                IosRow(
+                    title = "动作停顿",
+                    subtitle = "每步点击后等待页面反应的毫秒数",
+                    trailing = {
+                        Text(
+                            PacePolicy.actionDelayMs(site.actionDelayMs).toString() + " ms",
+                            fontSize = 14.sp,
+                            color = IosColors.Blue
+                        )
+                    },
+                    onClick = { showPaceDialog = true }
                 )
             }
 
@@ -574,6 +609,25 @@ fun SiteDetailScreen(
             }
         )
     }
+
+    if (showPaceDialog) {
+        PaceDialog(
+            minInterval = site.minIntervalMinutes,
+            actionDelay = site.actionDelayMs,
+            onDismiss = { showPaceDialog = false },
+            onConfirm = { newMinInterval, newActionDelay ->
+                showPaceDialog = false
+                scope.launch {
+                    siteDao.update(
+                        site.copy(
+                            minIntervalMinutes = PacePolicy.minIntervalMinutes(newMinInterval),
+                            actionDelayMs = PacePolicy.actionDelayMs(newActionDelay)
+                        )
+                    )
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -751,6 +805,70 @@ private fun OAuthLoginSheet(
             Spacer(Modifier.height(14.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text("取消", color = IosColors.Blue) }
+            }
+        }
+    }
+}
+
+/**
+ * 签到节奏。两个数值输入：最小签到间隔（分钟）与动作停顿（毫秒）。
+ * 写入前先经 PacePolicy 收敛（负值/越界回落），保证库里的值永远合法。
+ */
+@Composable
+private fun PaceDialog(
+    minInterval: Int,
+    actionDelay: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit
+) {
+    var minText by remember { mutableStateOf(if (minInterval <= 0) "" else minInterval.toString()) }
+    var delayText by remember { mutableStateOf(actionDelay.toString()) }
+    val palette = iosPalette()
+    val minValid = minText.isBlank() || (minText.toIntOrNull() ?: -1) >= 0
+    val delayValid = (delayText.toIntOrNull() ?: -1) >= 0
+    val valid = minValid && delayValid
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().background(palette.card, RoundedCornerShape(16.dp)).padding(20.dp)
+        ) {
+            Text("签到节奏", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.text)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "控制本站的签到频率与每步等待。最小间隔设 0 表示不限制；" +
+                    "动作停顿是每次点击后等页面反应的毫秒数。",
+                fontSize = 12.sp,
+                color = palette.secondary
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = minText,
+                onValueChange = { minText = it },
+                label = { Text("最小签到间隔（分钟，0 = 不限）") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = !minValid,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = delayText,
+                onValueChange = { delayText = it },
+                label = { Text("动作停顿（毫秒，默认 800）") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = !delayValid,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("取消", color = IosColors.Blue) }
+                TextButton(
+                    enabled = valid,
+                    onClick = { onConfirm(minText.trim().toIntOrNull() ?: 0, delayText.trim().toIntOrNull() ?: PacePolicy.DEFAULT_ACTION_DELAY_MS) }
+                ) {
+                    Text("保存", color = if (valid) IosColors.Blue else IosColors.Gray)
+                }
             }
         }
     }

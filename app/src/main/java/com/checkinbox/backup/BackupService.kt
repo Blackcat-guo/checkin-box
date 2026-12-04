@@ -73,10 +73,21 @@ class BackupService(
             }
             if (hit != null) {
                 idMap[incoming.id] = hit.id
-                // 复用的站点也带上备份里的代理模式，否则换机后逐站代理设置会悄悄丢。
+                // 复用的站点也带上备份里的代理模式与站内节奏，否则换机后这些设置会悄悄丢。
                 val incomingProxyMode = incoming.normalizedProxyMode()
-                if (hit.proxyMode != incomingProxyMode) {
-                    siteDao.update(hit.copy(proxyMode = incomingProxyMode))
+                val incomingMinInterval = incoming.normalizedMinIntervalMinutes()
+                val incomingActionDelay = incoming.normalizedActionDelayMs()
+                if (hit.proxyMode != incomingProxyMode ||
+                    hit.minIntervalMinutes != incomingMinInterval ||
+                    hit.actionDelayMs != incomingActionDelay
+                ) {
+                    siteDao.update(
+                        hit.copy(
+                            proxyMode = incomingProxyMode,
+                            minIntervalMinutes = incomingMinInterval,
+                            actionDelayMs = incomingActionDelay
+                        )
+                    )
                 }
                 sitesReused++
             } else {
@@ -91,7 +102,9 @@ class BackupService(
                         intervalMinutes = incoming.intervalMinutes,
                         ruleJson = incoming.ruleJson,
                         createdAt = if (incoming.createdAt > 0) incoming.createdAt else System.currentTimeMillis(),
-                        proxyMode = incoming.normalizedProxyMode()
+                        proxyMode = incoming.normalizedProxyMode(),
+                        minIntervalMinutes = incoming.normalizedMinIntervalMinutes(),
+                        actionDelayMs = incoming.normalizedActionDelayMs()
                     )
                 )
                 idMap[incoming.id] = newId

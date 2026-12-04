@@ -3,6 +3,7 @@ package com.checkinbox.engine
 import com.checkinbox.data.Account
 import com.checkinbox.data.Site
 import com.checkinbox.diag.CrashLogger
+import com.checkinbox.domain.PacePolicy
 import com.checkinbox.webview.BrowserController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -48,11 +49,11 @@ class CheckinRunner(private val browser: BrowserController) {
         return if (rule == null || rule.actions.isEmpty()) {
             heuristic(site, rule?.fallback?.keywords ?: Fallback().keywords, rule?.timeoutMs ?: 15_000)
         } else {
-            executeActions(rule)
+            executeActions(rule, PacePolicy.actionDelayMs(site.actionDelayMs))
         }
     }
 
-    private suspend fun executeActions(rule: Rule): CheckinResult {
+    private suspend fun executeActions(rule: Rule, actionDelayMs: Int): CheckinResult {
         var clicked = false
         rule.actions.forEach { action ->
             when (action.type) {
@@ -63,7 +64,7 @@ class CheckinRunner(private val browser: BrowserController) {
                     } else if (!action.optional) {
                         return CheckinResult.Failed("选择器没匹配到元素：" + action.selector)
                     }
-                    delay(600)
+                    if (actionDelayMs > 0) delay(actionDelayMs.toLong())
                 }
                 ActionType.WAIT -> delay(action.ms.coerceIn(0, 60_000))
                 ActionType.SCROLL -> eval(DomScript.scrollBy(action.ms.toInt()))

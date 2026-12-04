@@ -3,6 +3,7 @@ package com.checkinbox.backup
 import com.checkinbox.data.Account
 import com.checkinbox.data.LoginType
 import com.checkinbox.data.Site
+import com.checkinbox.domain.PacePolicy
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -44,13 +45,23 @@ data class BackupSite(
     val ruleJson: String? = null,
     val createdAt: Long = 0,
     /** 0 跟随全局 / 1 总走代理 / 2 总直连；老备份没有这个字段，缺省 0。 */
-    val proxyMode: Int = 0
+    val proxyMode: Int = 0,
+    /** 同一站点两次签到之间的最小间隔（分钟）；老备份没有，缺省 0。 */
+    val minIntervalMinutes: Int = 0,
+    /** 规则里连续动作之间的停顿（毫秒）；老备份没有，缺省 800。 */
+    val actionDelayMs: Int = 800
 ) {
     /**
      * 落库前收敛代理模式：老备份（没有 proxyMode 字段）解出来就是缺省 0，
      * 手改过的脏值也一律回落 0（跟随全局），不让非法值写进 Room。
      */
     fun normalizedProxyMode(): Int = proxyMode.takeIf { it in 0..2 } ?: 0
+
+    /** 最小间隔：0 表示不限制；脏值收敛后交给 PacePolicy 处理。 */
+    fun normalizedMinIntervalMinutes(): Int = PacePolicy.minIntervalMinutes(minIntervalMinutes)
+
+    /** 动作停顿（毫秒）：负值归 0，上限 5000ms。 */
+    fun normalizedActionDelayMs(): Int = PacePolicy.actionDelayMs(actionDelayMs)
 }
 
 /** 备份里的账号：cookie 是明文，只有整包加密后才安全。 */
@@ -83,7 +94,9 @@ fun Site.toBackupSite(): BackupSite = BackupSite(
     intervalMinutes = intervalMinutes,
     ruleJson = ruleJson,
     createdAt = createdAt,
-    proxyMode = proxyMode
+    proxyMode = proxyMode,
+    minIntervalMinutes = minIntervalMinutes,
+    actionDelayMs = actionDelayMs
 )
 
 fun Account.toBackupAccount(cookie: String?): BackupAccount = BackupAccount(

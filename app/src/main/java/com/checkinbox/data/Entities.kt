@@ -26,6 +26,10 @@ data class Site(
      * 这个字段最终由 ProxyRoute.plan 汇总成一份全局配置，不是每站一个代理。
      */
     val proxyMode: Int = 0,
+    /** 同一站点两次签到之间的最小间隔（分钟）。0 = 不限制。见 domain/PacePolicy。 */
+    val minIntervalMinutes: Int = 0,
+    /** 规则里连续动作之间的停顿（毫秒）。见 domain/PacePolicy。 */
+    val actionDelayMs: Int = 800,
     val createdAt: Long = System.currentTimeMillis()
 )
 
