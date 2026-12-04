@@ -110,7 +110,7 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
 - 三 Tab：站点 / 记录 / 设置；分组卡片列表、胶囊开关、无 FAB、无 Material 波纹。
 - 文案用中文；数字（今日 x/y、连续天数）必须从数据派生，不硬编码。
 
-## 10. 当前状态（更新于 R5f + UI 批次 1，2026-12-02）
+## 10. 当前状态（更新于 R7 收尾 / 0.8.0，2026-12-04）
 
 - **R1 骨架**：完成。三 Tab、Room、Keystore 加密、生物识别、iOS 组件库、CI。
 - **R2 单站闭环**：完成。内置 WebView 登录与 Cookie 加密入库、Firefox/Custom Tabs 跳转 + 深链 `checkinbox://auth` 回跳（`AuthDeepLink` 纯 JVM 解析、`FirefoxLauncher.callbackUrl` 供站点/用户手动跳转）、规则三入口（录制/表单/JSON）、单站签到执行。
@@ -132,11 +132,23 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
   - `CookieCipher.create()`：只用快路径取主/备用 alias，失败即回落内存密钥（persistent=false），留证但**不再在主线程补建**。
   - `CheckinBoxApp`：`cookieCipher` 由字段初始化器改为 `_cookieCipher` + synchronized getter（仍非空）；onCreate 里记录 `耗时Nms` 足迹，persistent=false 时用独立线程 `checkinbox-keystore-warmup` 跑 `KeystoreKeys.warmUp()`。
   - 版本号：`versionCode = 3`、`versionName = "0.6.1"`（此前一直 1 / 0.1.0 / 0.6.0，导致系统安装页显示「从 0.1.0 更新到 0.6.1」，可据此判断为主要版本提升；前置 0.6.0 版在 R5e 里做了内存密钥预热，真机复测请重新覆盖安装 v0.6.1+）。
-- **验收数字（2026-12-02 07:50 本机真实产物）**：
-  - `:app:compileDebugKotlin` BUILD SUCCESSFUL。
-  - `:app:testDebugUnitTest` **126 tests / 0 failures / 0 errors / 0 skipped**（17 个测试类）。
-  - `:app:assembleDebug` → `app-debug.apk = 12,902,841 字节`，sha256 `07a051a501857beff25c8f0db71710a89f6b2b0115dfdd09c31a74a5a9721750`。
-  - `:app:assembleRelease`（R8 + shrinkResources）→ `app-release.apk = 2,079,891 字节（≈1.98MB）`，满足 DESIGN §13「release < 15MB」。
+- **R6 三种登录方式**（0.7.0 / versionCode 4，tag `v0.7.0`）：完成。设计见 `docs/R6-三种登录方式-设计.md`。
+  - **数据模型**：`Account` 增 `loginType`（0 Cookie / 1 账号密码 / 2 OAuth）、`loginName`、`oauthProvider`、`lastLoginAt`；Room `version = 3` + `MIGRATION_2_3`（4 条 `ALTER TABLE accounts`，非 destructive）；备份 `.cbox` 四字段往返，`SCHEMA` 仍为 1，旧备份可导入。
+  - **LoginFlow**（`domain/LoginFlow.kt`，纯 JVM）：`fillScript` / `looksLoggedIn` / `detectLoginHint` / `clickScript` / `jsString`。`detectLoginHint` 认验证码、密码错误、两步验证、登录过期，返回中文提示，其它返回 null。
+  - **LoginSaver**（`domain/LoginSaver.kt`）：统一的「抓 Cookie → 加密 → 落库」出口，三种登录共用；`SiteDetailScreen` 两处调用点已收口。
+  - **账号密码登录**：`PasswordLoginSheet` → `showBrowser(loginMode=PASSWORD)` → `BrowserScreen` 注入填表脚本 → 「完成」抓 Cookie → `saveLogin(PASSWORD, loginName)`。**密码只在内存里活一次请求，不写库、不进日志、不用 `rememberSaveable`**。
+  - **OAuth 登录**：规则 `loginSpec.oauthButtons` 声明按钮（≤5，`RuleValidator` 校验），`OAuthLoginSheet` 让用户选 provider 后进 WebView 点按钮走完授权；`BrowserScreen` 保存前做二次确认「页面看起来还没登录」。
+  - **硬边界**：系统 Firefox / Custom Tabs 读不到 Cookie，三种登录全部在内置 WebView 内完成；不重放登录接口（glados.cloud 有 `glados-observe-v1` proof + 设备校验）。
+- **R7 自动化四批**（0.8.0 / versionCode 5，tag `v0.8.0`）：完成。施工单 `docs/R7-开发计划-自动化执行.md`，验收台账在 §6。
+  - **B1 识别与兜底**：`ResultJudge` 在 rule 判定后接入 `LoginFlow.detectLoginHint`——命中登录页特征判 `NEED_LOGIN` 而不是 `FAILED`/启发式误点，优先级 `already → success → needLogin → 登录页特征 → clicked → Failed`。`webview/ExternalScheme.kt` + `BrowserController.openExternallyIfNeeded` 处理 OAuth 外跳（`checkinbox://` 之外的 `http(s)` 授权回调仍留在 WebView）。
+  - **B2 站内节奏**：`Site.minIntervalMinutes`（0 = 不限，上限 10080 分钟）/ `Site.actionDelayMs`（上限 5000ms，默认 800），Room `version = 4` + `MIGRATION_3_4`。`domain/PacePolicy.kt` 收敛校验与文案；`BatchCheckinRunner` 每站前过闸门，未到间隔直接记 `SKIPPED`；`CheckinRunner` 每个动作之间 `delay(actionDelayMs)`。
+  - **B3 记录与通知闭环**：`CheckinNotifier` 汇总通知带 `PendingIntent`（`FLAG_IMMUTABLE`）+ `EXTRA_SITE_ID`，点开直达该站；`MainActivity` 读 extra 切到站点 Tab 并打开详情。`domain/LogQuery.kt` 做状态筛选映射与 CSV 序列化（BOM + 转义，站点已删回落「已删除的站点」）；`LogsScreen` 加筛选胶囊（全部/成功/已签/失败/需登录/未知/跳过）与「导出 CSV」（SAF 写 `Download/DSH-Go/`）。
+  - **B4 收尾**：版本 0.8.0 / `versionCode 5`；DESIGN §11 里程碑补 R5/R6/R7；本文件同步；全量回归 + 双 APK 核对。
+- **验收数字（2026-12-04 16:38 本机真实产物，0.8.0 / versionCode 5）**：
+  - `:app:testDebugUnitTest` `BUILD SUCCESSFUL`，**196 tests / 0 failures / 0 errors / 0 skipped**（24 个测试类）。
+  - `:app:assembleDebug` → `app-debug.apk = 12,935,202 字节`，sha256 `c00a8e3ba29b0196c09cf5bdc2fbc167c40e7543cb3db71b596609c2e365c718`。
+  - `:app:assembleRelease`（R8 + shrinkResources + lintVital）→ `app-release.apk = 2,132,836 字节（≈2.03MB）`，sha256 `8b6a14590df89b7d747fb08dfbde5c5888f255d15153e09241f1970b1f2f87cb`，满足 DESIGN §13「release < 15MB」。
+  - `aapt2 dump badging app-release.apk` → `versionCode='5' versionName='0.8.0'`。
 - **未做/待定**：两站真机验收（需用户手机登录态）、代理分流真机验收、CrashLogger 版装机取证、CBOX1 修复后的真机复测、每站独立间隔与随机延迟、启发式 L2 在真实站点的命中率调优、规则市场。
 - **远端**：`origin = https://github.com/Blackcat-guo/checkin-box.git`（公开仓库，2026-12-02 建，已推 `8d4ac30`）。推送需要带 `workflow` scope 的 token——仓库含 `.github/workflows/build.yml`，缺 scope 会被 GitHub 拒绝。
 - **CI 与 Release**：`build.yml`（push/PR 触发，跑单测 + 出 debug APK 作 artifact）与 `release.yml`（推 `v*` tag 触发，出 Release 并附 APK + sha256）都已在 GitHub 上实测通过（run 46712236572 / v0.5.0）。
