@@ -1,0 +1,290 @@
+[
+  {
+    "site": "glados.cloud/console/checkin",
+    "note": "控制台顶部导航 + 卡片里的签到按钮 + 已签到提示并存",
+    "expectKey": "checkin-btn",
+    "candidates": [
+      {
+        "key": "nav-home",
+        "text": "首页",
+        "tag": "a",
+        "insideNav": true,
+        "inFirstScreen": true
+      },
+      {
+        "key": "nav-console",
+        "text": "控制台",
+        "tag": "a",
+        "insideNav": true,
+        "inFirstScreen": true
+      },
+      {
+        "key": "nav-order",
+        "text": "订单",
+        "tag": "a",
+        "insideNav": true,
+        "inFirstScreen": true
+      },
+      {
+        "key": "checkin-btn",
+        "text": "签到",
+        "tag": "button",
+        "inFirstScreen": true,
+        "widthDp": 96,
+        "heightDp": 36
+      },
+      {
+        "key": "renew-btn",
+        "text": "立即续费",
+        "tag": "button",
+        "inFirstScreen": true,
+        "widthDp": 120,
+        "heightDp": 36
+      },
+      {
+        "key": "done-hint",
+        "text": "今日已签到",
+        "tag": "span",
+        "inFirstScreen": true,
+        "widthDp": 120,
+        "heightDp": 28
+      }
+    ]
+  },
+  {
+    "site": "minekuai.cn/membership#checkin",
+    "note": "会员卡片每日签到按钮，旁边是「立即登录」大按钮",
+    "expectKey": "daily-btn",
+    "candidates": [
+      {
+        "key": "login-now",
+        "text": "立即登录",
+        "tag": "a",
+        "inFirstScreen": true,
+        "widthDp": 80,
+        "heightDp": 32
+      },
+      {
+        "key": "daily-btn",
+        "text": "每日签到",
+        "tag": "button",
+        "inFirstScreen": true,
+        "widthDp": 140,
+        "heightDp": 44
+      },
+      {
+        "key": "claim-btn",
+        "text": "领取",
+        "tag": "button",
+        "inFirstScreen": false,
+        "widthDp": 60,
+        "heightDp": 28
+      },
+      {
+        "key": "nav-member",
+        "text": "会员中心",
+        "tag": "a",
+        "insideNav": true,
+        "inFirstScreen": true
+      }
+    ]
+  },
+  {
+    "site": "bbs.example.com/daily",
+    "note": "任务列表：首屏打卡链接 + 另一个已完成任务的领取按钮（非首屏）",
+    "expectKey": "punch-link",
+    "candidates": [
+      {
+        "key": "punch-link",
+        "text": "每日打卡",
+        "tag": "a",
+        "inFirstScreen": true,
+        "widthDp": 120,
+        "heightDp": 32
+      },
+      {
+        "key": "claim-btn",
+        "text": "领取奖励",
+        "tag": "button",
+        "inFirstScreen": false,
+        "widthDp": 90,
+        "heightDp": 32
+      },
+      {
+        "key": "detail-link",
+        "text": "查看详情",
+        "tag": "a",
+        "inFirstScreen": true,
+        "widthDp": 80,
+        "heightDp": 28
+      }
+    ]
+  },
+  {
+    "site": "promo.example.com",
+    "note": "营销页：巨大的「立即登录」按钮 + 文案里的「签到」+ 真正可点的签到按钮",
+    "expectKey": "real-checkin",
+    "candidates": [
+      {
+        "key": "login-big",
+        "text": "立即登录",
+        "tag": "button",
+        "inFirstScreen": true,
+        "widthDp": 200,
+        "heightDp": 48
+      },
+      {
+        "key": "promo-slogan",
+        "text": "每天签到赢好礼，点击下方按钮开始",
+        "tag": "span",
+        "inFirstScreen": false
+      },
+      {
+        "key": "real-checkin",
+        "text": "立即签到",
+        "tag": "button",
+        "inFirstScreen": true,
+        "widthDp": 160,
+        "heightDp": 44
+      }
+    ]
+  },
+  {
+    "site": "portal.example.com",
+    "note": "纯导航页：所有元素都在导航里，另有搜索按钮，没有签到入口",
+    "expectKey": null,
+    "candidates": [
+      {
+        "key": "nav-index",
+        "text": "首页",
+        "tag": "a",
+        "insideNav": true,
+        "inFirstScreen": true
+      },
+      {
+        "key": "nav-mine",
+        "text": "我的",
+        "tag": "a",
+        "insideNav": true,
+        "inFirstScreen": true
+      },
+      {
+        "key": "nav-setting",
+        "text": "设置",
+        "tag": "a",
+        "insideNav": true,
+        "inFirstScreen": true
+      },
+      {
+        "key": "nav-help",
+        "text": "帮助",
+        "tag": "a",
+        "insideNav": true,
+        "inFirstScreen": true
+      },
+      {
+        "key": "search-btn",
+        "text": "搜索",
+        "tag": "button",
+        "inFirstScreen": true,
+        "widthDp": 60,
+        "heightDp": 32
+      }
+    ]
+  },
+  {
+    "site": "app.example.com/home",
+    "note": "只有图标按钮，可点区域内没有文字（aria-label 承载「签到」）",
+    "expectKey": "icon-sign",
+    "candidates": [
+      {
+        "key": "icon-sign",
+        "text": "签到",
+        "tag": "button",
+        "inFirstScreen": true,
+        "widthDp": 40,
+        "heightDp": 40,
+        "iconLike": true
+      },
+      {
+        "key": "icon-msg",
+        "text": "",
+        "tag": "button",
+        "inFirstScreen": true,
+        "widthDp": 40,
+        "heightDp": 40,
+        "iconLike": true
+      },
+      {
+        "key": "nav-home",
+        "text": "首页",
+        "tag": "a",
+        "insideNav": true,
+        "inFirstScreen": true
+      }
+    ]
+  },
+  {
+    "site": "glados.cloud/console",
+    "note": "今天已经签过：只剩「今日已签到」（按钮态），「查看记录」在页脚导航里 → 不应点任何东西",
+    "expectKey": null,
+    "candidates": [
+      {
+        "key": "done-btn",
+        "text": "今日已签到",
+        "tag": "button",
+        "inFirstScreen": true,
+        "widthDp": 120,
+        "heightDp": 36
+      },
+      {
+        "key": "record-link",
+        "text": "查看记录",
+        "tag": "a",
+        "inFirstScreen": true,
+        "widthDp": 80,
+        "heightDp": 28,
+        "insideNav": true
+      }
+    ]
+  },
+  {
+    "site": "task.example.com/list",
+    "note": "任务列表里多个非首屏「签到」，首屏另有一个主操作「去签到」",
+    "expectKey": "primary-go",
+    "candidates": [
+      {
+        "key": "primary-go",
+        "text": "去签到",
+        "tag": "button",
+        "inFirstScreen": true,
+        "widthDp": 120,
+        "heightDp": 40
+      },
+      {
+        "key": "row-1",
+        "text": "签到",
+        "tag": "div",
+        "inFirstScreen": false,
+        "widthDp": 72,
+        "heightDp": 32
+      },
+      {
+        "key": "row-2",
+        "text": "签到",
+        "tag": "div",
+        "inFirstScreen": false,
+        "widthDp": 72,
+        "heightDp": 32
+      },
+      {
+        "key": "row-3",
+        "text": "签到",
+        "tag": "div",
+        "inFirstScreen": false,
+        "widthDp": 72,
+        "heightDp": 32
+      }
+    ]
+  }
+]
