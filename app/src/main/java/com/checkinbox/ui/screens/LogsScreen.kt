@@ -24,9 +24,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,6 +46,7 @@ import com.checkinbox.data.SiteDao
 import com.checkinbox.domain.DayCount
 import com.checkinbox.domain.LogQuery
 import com.checkinbox.domain.Stats
+import com.checkinbox.ui.components.ConfirmDialog
 import com.checkinbox.ui.components.EmptyState
 import com.checkinbox.ui.components.IosDivider
 import com.checkinbox.ui.components.IosTextButton
@@ -53,6 +56,7 @@ import com.checkinbox.ui.components.SectionHeader
 import com.checkinbox.ui.components.StatusPill
 import com.checkinbox.ui.theme.IosColors
 import com.checkinbox.ui.theme.iosPalette
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -83,27 +87,41 @@ fun LogsScreen(logDao: LogDao, siteDao: SiteDao, modifier: Modifier = Modifier) 
 
     // 筛选与导出：只影响「明细」列表，热力图与统计始终基于全部记录。
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var filterLabel by rememberSaveable { mutableStateOf("全部") }
+    var siteFilterId by rememberSaveable { mutableStateOf(-1L) }
     val filterStatus = remember(filterLabel) { LogQuery.filterForLabel(filterLabel) }
-    val filteredLogs = remember(logs, filterStatus) {
-        logs.filter { LogQuery.statusMatches(it.status, filterStatus) }
+    LaunchedEffect(sites, siteFilterId) {
+        if (siteFilterId != -1L && sites.none { it.id == siteFilterId }) siteFilterId = -1L
     }
+    val filteredLogs = remember(logs, filterStatus, siteFilterId) {
+        logs.filter {
+            LogQuery.statusMatches(it.status, filterStatus) && LogQuery.siteMatches(it.siteId, siteFilterId.takeIf { id -> id != -1L })
+        }
+    }
+    val groupedLogs = remember(filteredLogs, zone) { LogQuery.groupByDay(filteredLogs, zone) }
+    var notice by remember { mutableStateOf("") }
+    var noticeOk by remember { mutableStateOf(true) }
+    var confirmClear by remember { mutableStateOf(false) }
     var pendingCsv by remember { mutableStateOf("") }
+    var exportedCount by remember { mutableStateOf(0) }
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
         if (uri != null) {
             val payload = pendingCsv
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(payload.toByteArray(Charsets.UTF_8))
-                }
-            }
+            val written = runCatching {
+                val out = requireNotNull(context.contentResolver.openOutputStream(uri))
+                out.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            }.isSuccess
+            notice = if (written) "已导出 " + exportedCount + " 条记录" else "导出失败，请重试"
+            noticeOk = written
         }
         pendingCsv = ""
     }
 
-    LazyColumn(modifier.fillMaxSize().statusBarsPadding()) {
+    Box(modifier.fillMaxSize().statusBarsPadding()) {
+    LazyColumn(Modifier.fillMaxSize()) {
         item { LargeTitle("记录") }
 
         item {
@@ -168,11 +186,42 @@ fun LogsScreen(logDao: LogDao, siteDao: SiteDao, modifier: Modifier = Modifier) 
                     IosTextButton(
                         text = "导出 CSV",
                         onClick = {
+                            exportedCount = filteredLogs.size
                             pendingCsv = LogQuery.toCsv(filteredLogs, siteNames) { ts -> formatTime(ts) }
                             exportLauncher.launch(
                                 "checkinbox-logs-" + LocalDate.now(zone).toString() + ".csv"
                             )
                         }
+                    )
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        .padding(start = 20.dp, end = 20.dp, top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterPill(
+                        text = "全部站点",
+                        selected = siteFilterId == -1L,
+                        onClick = { siteFilterId = -1L }
+                    )
+                    sites.forEach { site ->
+                        FilterPill(
+                            text = site.name,
+                            selected = siteFilterId == site.id,
+                            onClick = { siteFilterId = site.id }
+                        )
+                    }
+                }
+            }
+            if (notice.isNotBlank()) {
+                item {
+                    Text(
+                        notice,
+                        fontSize = 12.sp,
+                        color = if (noticeOk) IosColors.Green else IosColors.Red,
+                        modifier = Modifier.padding(start = 20.dp, top = 6.dp)
                     )
                 }
             }
@@ -186,12 +235,40 @@ fun LogsScreen(logDao: LogDao, siteDao: SiteDao, modifier: Modifier = Modifier) 
                     )
                 }
             } else {
-                items(filteredLogs, key = { it.id }) { log ->
-                    LogCard(log, siteNames[log.siteId] ?: "已删除的站点")
+                groupedLogs.forEach { (day, dayLogs) ->
+                    item(key = "day-" + day) { SectionHeader(day) }
+                    items(dayLogs, key = { it.id }) { log ->
+                        LogCard(log, siteNames[log.siteId] ?: "已删除的站点")
+                    }
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, top = 12.dp)) {
+                    IosTextButton(
+                        text = "清空记录",
+                        onClick = { confirmClear = true }
+                    )
                 }
             }
             item { Spacer(Modifier.height(24.dp)) }
         }
+    }
+    if (confirmClear) {
+        ConfirmDialog(
+            title = "清空签到记录",
+            message = "将删除全部历史记录，热力图与统计也会一并清空。此操作不可撤销。",
+            confirmText = "清空",
+            onDismiss = { confirmClear = false },
+            onConfirm = {
+                confirmClear = false
+                scope.launch {
+                    val removed = logDao.clearAll()
+                    notice = "已清空 " + removed + " 条记录"
+                    noticeOk = true
+                }
+            }
+        )
+    }
     }
 }
 

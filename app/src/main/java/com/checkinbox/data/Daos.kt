@@ -72,6 +72,9 @@ interface LogDao {
 
     @Query("DELETE FROM checkin_logs WHERE ts < :before")
     suspend fun deleteOlderThan(before: Long): Int
+
+    @Query("DELETE FROM checkin_logs")
+    suspend fun clearAll(): Int
 }
 
 @Dao

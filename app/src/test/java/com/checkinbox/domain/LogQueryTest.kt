@@ -6,6 +6,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
 
 class LogQueryTest {
 
@@ -34,6 +36,39 @@ class LogQueryTest {
     }
 
     @Test
+    fun siteMatches_nullFilterKeepsEverything() {
+        assertTrue(LogQuery.siteMatches(3L, null))
+        assertTrue(LogQuery.siteMatches(9L, null))
+    }
+
+    @Test
+    fun siteMatches_filtersByExactSite() {
+        assertTrue(LogQuery.siteMatches(3L, 3L))
+        assertFalse(LogQuery.siteMatches(9L, 3L))
+    }
+
+    @Test
+    fun dayLabel_usesProvidedZone() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        assertEquals("12月4日", LogQuery.dayLabel(Instant.parse("2026-12-03T16:30:00Z").toEpochMilli(), zone))
+        assertEquals("12月4日", LogQuery.dayLabel(Instant.parse("2026-12-04T15:59:00Z").toEpochMilli(), zone))
+        assertEquals("12月5日", LogQuery.dayLabel(Instant.parse("2026-12-04T16:01:00Z").toEpochMilli(), zone))
+    }
+
+    @Test
+    fun groupByDay_keepsOrderAndSplitsAcrossDays() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val logs = listOf(
+            log(1L, 7L, "SUCCESS", "a", Instant.parse("2026-12-04T16:01:00Z").toEpochMilli()),
+            log(2L, 7L, "FAILED", "b", Instant.parse("2026-12-04T15:59:00Z").toEpochMilli()),
+            log(3L, 7L, "ALREADY", "c", Instant.parse("2026-12-02T16:30:00Z").toEpochMilli())
+        )
+        val groups = LogQuery.groupByDay(logs, zone)
+        assertEquals(listOf("12月5日", "12月4日", "12月3日"), groups.map { it.first })
+        assertEquals(listOf(2L), groups[1].second.map { it.id })
+    }
+
+    @Test
     fun toCsv_emptyListIsBomPlusHeaderOnly() {
         assertEquals("\uFEFF时间,站点,结果,消息\n", LogQuery.toCsv(emptyList(), emptyMap()))
     }
@@ -54,11 +89,11 @@ class LogQueryTest {
         assertTrue(csv.contains("12-04 09:00,已删除的站点,FAILED,打不开"))
     }
 
-    private fun log(id: Long, siteId: Long, status: String, message: String) = CheckinLog(
+    private fun log(id: Long, siteId: Long, status: String, message: String, ts: Long = 0L) = CheckinLog(
         id = id,
         siteId = siteId,
         accountId = null,
-        ts = 0L,
+        ts = ts,
         status = status,
         message = message,
         screenshotPath = null
