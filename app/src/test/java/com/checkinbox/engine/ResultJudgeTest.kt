@@ -84,4 +84,34 @@ class ResultJudgeTest {
         val r = ResultJudge.judge("页面加载完成，等待用户操作", spec, clicked = true)
         assertEquals(CheckinStatus.UNKNOWN, r.status)
     }
+
+    // ⑨ VERIFY 文案（人机验证）未点击也判 NeedLogin，并给「继续签到」指引
+    @Test
+    fun `verify text without click - returns NeedLogin with resume hint`() {
+        val r = ResultJudge.judge("请完成人机验证后继续", spec, clicked = false)
+        assertEquals(CheckinStatus.NEED_LOGIN, r.status)
+        assertTrue("提示应指引用户去浏览器完成后继续：" + r.message, r.message.contains("继续签到"))
+    }
+
+    // ⑩ WAITING 文案 + 已点击 → Unknown，且提示说明页面仍在处理
+    @Test
+    fun `waiting text with click - returns Unknown`() {
+        val r = ResultJudge.judge("签到处理中，请稍候", spec, clicked = true)
+        assertEquals(CheckinStatus.UNKNOWN, r.status)
+        assertTrue("等待类结果应说明仍在处理：" + r.message, r.message.contains("仍在处理"))
+    }
+
+    // ⑪ WAITING 文案但没点到任何东西 → 仍判 Failed（页脚常驻 loading 不误判）
+    @Test
+    fun `waiting text without click - stays Failed`() {
+        val r = ResultJudge.judge("正在加载，请稍候", spec, clicked = false)
+        assertEquals(CheckinStatus.FAILED, r.status)
+    }
+
+    // ⑫ 成功文案不被等待特征抢判
+    @Test
+    fun `success text wins over waiting text`() {
+        val r = ResultJudge.judge("签到成功，页面正在加载", spec, clicked = true)
+        assertEquals(CheckinStatus.SUCCESS, r.status)
+    }
 }
