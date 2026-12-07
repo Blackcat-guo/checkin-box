@@ -1,6 +1,5 @@
 package com.checkinbox.security
 
-import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -16,12 +15,15 @@ object CryptoBox {
 
     /** 输出布局：[12 字节 IV][密文+tag]。 */
     fun encrypt(key: SecretKey, plain: ByteArray, aad: ByteArray? = null): ByteArray {
-        val iv = ByteArray(IV_SIZE).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
+        cipher.init(Cipher.ENCRYPT_MODE, key)
         aad?.let { cipher.updateAAD(it) }
         val body = cipher.doFinal(plain)
-        return iv + body
+        // AndroidKeyStore 的 GCM 自行生成 IV，禁止调用方提供（否则抛
+        // InvalidAlgorithmParameterException: Caller-provided IV not permitted），
+        // 而普通 JCE 实现必须显式传入 IV。统一在初始化后从 cipher.iv 取，
+        // 输出布局仍为 [12 字节 IV][密文+tag]，与解密端保持一致。
+        return cipher.iv + body
     }
 
     fun decrypt(key: SecretKey, blob: ByteArray, aad: ByteArray? = null): ByteArray {

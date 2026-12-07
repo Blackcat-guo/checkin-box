@@ -10,7 +10,6 @@ import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /**
  * 在 Android Keystore 中取（或创建）用于 Cookie 的 AES-256 密钥。
@@ -86,7 +85,7 @@ object KeystoreKeys {
     /** 真机探测：GCM 初始化能过，说明这把 key 还能用。会走 Keystore，只许后台线程调。 */
     fun isUsable(key: SecretKey): Boolean = try {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, ByteArray(12)))
+        cipher.init(Cipher.ENCRYPT_MODE, key)
         true
     } catch (_: KeyPermanentlyInvalidatedException) {
         false
