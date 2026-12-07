@@ -1,5 +1,7 @@
 package com.checkinbox.domain
 
+import java.util.Random
+
 /**
  * 站内节奏（B2）：两件与时间有关的事，都做成纯 JVM 逻辑，方便单测。
  *
@@ -24,6 +26,25 @@ object PacePolicy {
 
     /** 负值视为 0（不允许负延迟），超过上限收敛到上限。 */
     fun actionDelayMs(raw: Int): Int = if (raw <= 0) 0 else raw.coerceAtMost(MAX_ACTION_DELAY_MS)
+
+    /** 抖动幅度：在基准停顿的 ±25% 之间随机取值，避免每站动作节奏完全一致、被风控识别为脚本。 */
+    const val JITTER_RATIO = 0.25f
+
+    /**
+     * 带随机抖动的动作停顿。以 [actionDelayMs] 的收敛结果为基准，在 ±[JITTER_RATIO] 区间内取随机值，
+     * 并夹取到 [1, MAX_ACTION_DELAY_MS]；基准为 0（用户关掉停顿）时仍返回 0，不凭空制造等待。
+     *
+     * 抽的是 [random]，方便单测固定种子复现；[CheckinRunner] 侧传进程级随机源。
+     */
+    fun jitteredActionDelayMs(raw: Int, random: Random): Int {
+        val base = actionDelayMs(raw)
+        if (base <= 0) return 0
+        val spread = (base * JITTER_RATIO).toInt()
+        val min = (base - spread).coerceAtLeast(1)
+        val max = (base + spread).coerceAtMost(MAX_ACTION_DELAY_MS)
+        if (min >= max) return min
+        return min + random.nextInt(max - min + 1)
+    }
 
     /**
      * 该不该因为"距上次太近"而跳过这一站。返回 null = 可以跑；非 null = 跳过理由（直接展示给用户）。

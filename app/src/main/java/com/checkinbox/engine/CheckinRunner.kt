@@ -12,6 +12,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.util.Random
 
 /**
  * L1/L2 的执行器：把一条规则（或启发式）落到真实 WebView 上。
@@ -25,6 +26,9 @@ import kotlinx.serialization.json.jsonPrimitive
 class CheckinRunner(private val browser: BrowserController) {
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    /** 动作停顿抖动的随机源：进程级复用一个实例即可，无需加密强度。 */
+    private val random = Random()
 
     /** 按规则执行。规则为空时走启发式。 */
     suspend fun run(site: Site, rule: Rule?, account: Account? = null): CheckinResult {
@@ -64,7 +68,7 @@ class CheckinRunner(private val browser: BrowserController) {
                     } else if (!action.optional) {
                         return CheckinResult.Failed("选择器没匹配到元素：" + action.selector)
                     }
-                    if (actionDelayMs > 0) delay(actionDelayMs.toLong())
+                    delay(PacePolicy.jitteredActionDelayMs(actionDelayMs, random).toLong())
                 }
                 ActionType.WAIT -> delay(action.ms.coerceIn(0, 60_000))
                 ActionType.SCROLL -> eval(DomScript.scrollBy(action.ms.toInt()))
