@@ -52,7 +52,7 @@ import kotlinx.coroutines.launch
 fun BrowserScreen(
     site: Site,
     recording: Boolean,
-    onClose: () -> Unit,
+    onClose: (String?) -> Unit,
     onPicked: (String, String) -> Unit,
     onOpenInFirefox: (String) -> Unit,
     loginMode: Int = com.checkinbox.data.LoginType.COOKIE,
@@ -112,7 +112,7 @@ fun BrowserScreen(
         }
     }
 
-    BackHandler { onClose() }
+    BackHandler { onClose(browser.cookiesFor(site.url)) }
 
     Column(Modifier.fillMaxSize().background(palette.background)) {
         Row(
@@ -136,7 +136,7 @@ fun BrowserScreen(
             IconButtonTint(Icons.AutoMirrored.Rounded.ExitToApp) {
                 onOpenInFirefox(browser.currentUrl() ?: site.url)
             }
-            IconButtonTint(Icons.Rounded.Close, onClose)
+            IconButtonTint(Icons.Rounded.Close) { onClose(browser.cookiesFor(site.url)) }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(factory = { browser.webView }, modifier = Modifier.fillMaxSize())
@@ -214,7 +214,7 @@ fun BrowserScreen(
                                 } else {
                                     browser.flushCookies()
                                     saving = false
-                                    onClose()
+                                    onClose(browser.cookiesFor(site.url))
                                 }
                             }
                         },
@@ -237,7 +237,7 @@ fun BrowserScreen(
                         saving = true
                         browser.flushCookies()
                         saving = false
-                        onClose()
+                        onClose(browser.cookiesFor(site.url))
                     }
                 }) { Text("仍要保存", color = IosColors.Red, fontSize = 15.sp) }
             },

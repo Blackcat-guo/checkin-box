@@ -185,8 +185,7 @@ fun SiteDetailScreen(
         BrowserScreen(
             site = site,
             recording = recording,
-            onClose = {
-                val cookie = browser.cookiesFor(site.url)
+            onClose = { cookie ->
                 showBrowser = false
                 recording = false
                 if (!cookie.isNullOrBlank()) {
