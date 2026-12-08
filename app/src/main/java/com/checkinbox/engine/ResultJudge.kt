@@ -1,6 +1,8 @@
 package com.checkinbox.engine
 
 import com.checkinbox.domain.LoginFlow
+import com.checkinbox.domain.SettlePolicy
+import kotlinx.coroutines.delay
 
 /**
  * 结果判定：只看页面文本 + 是否真的点到了东西。
@@ -38,6 +40,38 @@ object ResultJudge {
                     else -> CheckinResult.Failed("没有找到可点击的签到入口")
                 }
             }
+        }
+    }
+    /**
+     * 等待重读版判定（R11）。
+     * 首次判定不明确（UNKNOWN）时按规则里的 settle 配置再读几次页面文本：
+     * 只有 UNKNOWN 才继续等——成功/已签/失败/需登录都是确定结论，多等只会浪费时间。
+     * settle 为 null 或 attempts = 0 时与 [judge] 行为完全一致（只判一次，文案不变）。
+     *
+     * 重读时怎么取文本由调用方通过 read 注入，本函数因此是纯 JVM 逻辑，
+     * 不依赖 WebView，单元测试里可用固定脚本驱动。
+     */
+    suspend fun judgeWithSettle(
+        text: String,
+        spec: ResultSpec,
+        clicked: Boolean,
+        settle: SettleSpec?,
+        read: suspend () -> String,
+    ): CheckinResult {
+        val attempts = SettlePolicy.attempts(settle?.attempts ?: 0)
+        val intervalMs = SettlePolicy.intervalMs(settle?.intervalMs ?: 0)
+        if (attempts == 0) return judge(text, spec, clicked)
+
+        var result = judge(text, spec, clicked)
+        for (i in 0 until attempts) {
+            if (!SettlePolicy.shouldRetry(result)) return result
+            delay(intervalMs.toLong())
+            result = judge(read(), spec, clicked)
+        }
+        return if (SettlePolicy.shouldRetry(result)) {
+            CheckinResult.Unknown(SettlePolicy.waitText(attempts, intervalMs))
+        } else {
+            result
         }
     }
 }

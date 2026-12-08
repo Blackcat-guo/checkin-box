@@ -1,5 +1,7 @@
 package com.checkinbox.engine
 
+import com.checkinbox.domain.SettlePolicy
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,5 +96,28 @@ class RuleValidatorTest {
         val again = RuleValidator.validate(encoded)
         assertTrue(again is RuleValidation.Ok)
         assertEquals(rule.match, (again as RuleValidation.Ok).rule.match)
+    }
+    @Test
+    fun rejects_settle_attempts_out_of_range() {
+        val rule = Rule(
+            match = listOf("a.com"),
+            actions = listOf(RuleAction(ActionType.CLICK, "button")),
+            settle = SettleSpec(attempts = SettlePolicy.MAX_ATTEMPTS + 1, intervalMs = 0)
+        )
+        val result = RuleValidator.validate(rule)
+        assertTrue(result is RuleValidation.Invalid)
+        assertTrue((result as RuleValidation.Invalid).errors.any { it.field == "settle.attempts" })
+    }
+
+    @Test
+    fun rejects_settle_interval_out_of_range() {
+        val rule = Rule(
+            match = listOf("a.com"),
+            actions = listOf(RuleAction(ActionType.CLICK, "button")),
+            settle = SettleSpec(attempts = 1, intervalMs = SettlePolicy.MAX_INTERVAL_MS + 1)
+        )
+        val result = RuleValidator.validate(rule)
+        assertTrue(result is RuleValidation.Invalid)
+        assertTrue((result as RuleValidation.Invalid).errors.any { it.field == "settle.intervalMs" })
     }
 }

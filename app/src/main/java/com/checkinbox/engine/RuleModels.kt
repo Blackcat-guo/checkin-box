@@ -74,6 +74,24 @@ data class LoginSpec(
 }
 
 /**
+ * 等待重读窗口（规则级覆盖，R11）。
+ *
+ * 有些站点点完签到要等几秒前端才渲染结论，或者先显示"正在验证/排队中"。
+ * 这类站点在规则里声明 attempts/intervalMs，引擎在判定为 UNKNOWN 时按间隔重读页面文本；
+ * 一旦读到确定结果（成功/已签/需登录/失败）立即结束，不做固定时长的死等。
+ *
+ * 缺省（null 或 attempts=0）表示不重读——老规则导出的 JSON 不带这个字段，行为不变。
+ * 上限由 domain.SettlePolicy 统一收敛，这里只存原始值。
+ */
+@Serializable
+data class SettleSpec(
+    /** 重读次数。0 = 不重读。 */
+    val attempts: Int = 0,
+    /** 两次重读之间的间隔（毫秒）。0 = 只判一次（与不重读等价）。 */
+    val intervalMs: Int = 0
+)
+
+/**
  * 规则 v1。用户可录制、手写或直接粘贴 JSON 得到同一结构。
  * 规则里绝不允许保存 Cookie/token，校验层会拒绝这些字段。
  */
@@ -91,7 +109,9 @@ data class Rule(
     val fallback: Fallback = Fallback(),
     val timeoutMs: Long = 15_000,
     /** 可选：登录流程描述。缺省 null 表示纯人工登录，老规则不受影响。 */
-    val loginSpec: LoginSpec? = null
+    val loginSpec: LoginSpec? = null,
+    /** 可选：等待重读窗口。缺省 null = 只判一次，行为与 R10 及以前完全一致。 */
+    val settle: SettleSpec? = null
 ) {
     companion object {
         const val SCHEMA = 1

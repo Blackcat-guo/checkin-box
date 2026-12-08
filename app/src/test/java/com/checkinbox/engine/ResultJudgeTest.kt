@@ -1,7 +1,9 @@
 package com.checkinbox.engine
 
 import com.checkinbox.data.CheckinStatus
+import com.checkinbox.domain.SettlePolicy
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -113,5 +115,54 @@ class ResultJudgeTest {
     fun `success text wins over waiting text`() {
         val r = ResultJudge.judge("签到成功，页面正在加载", spec, clicked = true)
         assertEquals(CheckinStatus.SUCCESS, r.status)
+    }
+
+    // R11 ⑬ settle 为 null：不重读，read 根本不会被调用
+    @Test
+    fun `judgeWithSettle null settle - does not reread`() = runBlocking {
+        var reads = 0
+        val r = ResultJudge.judgeWithSettle(
+            "页面加载完成，等待用户操作", spec, clicked = true, settle = null,
+            read = { reads++; "签到成功" }
+        )
+        assertEquals(CheckinStatus.UNKNOWN, r.status)
+        assertEquals("重读不应发生", 0, reads)
+    }
+
+    // R11 ⑭ 首次 UNKNOWN、重读拿到成功文案 → Success（重读真的生效）
+    @Test
+    fun `judgeWithSettle rereads on unknown - returns Success`() = runBlocking {
+        val r = ResultJudge.judgeWithSettle(
+            "页面加载完成，等待用户操作", spec, clicked = true,
+            settle = SettleSpec(attempts = 2, intervalMs = 10),
+            read = { "签到成功，已为你记录" }
+        )
+        assertEquals(CheckinStatus.SUCCESS, r.status)
+    }
+
+    // R11 ⑮ 首次就是 Success：立即返回，read 不该被调用
+    @Test
+    fun `judgeWithSettle first success - does not reread`() = runBlocking {
+        var reads = 0
+        val r = ResultJudge.judgeWithSettle(
+            "签到成功", spec, clicked = true,
+            settle = SettleSpec(attempts = 2, intervalMs = 10),
+            read = { reads++; "页面加载完成" }
+        )
+        assertEquals(CheckinStatus.SUCCESS, r.status)
+        assertEquals("结果已明确时不应重读", 0, reads)
+    }
+
+    // R11 ⑯ 重读次数用尽仍 UNKNOWN → Unknown，文案用 SettlePolicy 的等待话术
+    @Test
+    fun `judgeWithSettle exhausted unknown - returns wait text`() = runBlocking {
+        val r = ResultJudge.judgeWithSettle(
+            "页面加载完成，等待用户操作", spec, clicked = true,
+            settle = SettleSpec(attempts = 2, intervalMs = 10),
+            read = { "处理中，请稍候" }
+        )
+        assertEquals(CheckinStatus.UNKNOWN, r.status)
+        assertEquals(SettlePolicy.waitText(2, 10), r.message)
+        assertTrue("等待话术应说明等了多久：" + r.message, r.message.contains("等待"))
     }
 }

@@ -1,5 +1,6 @@
 package com.checkinbox.engine
 
+import com.checkinbox.domain.SettlePolicy
 import kotlinx.serialization.json.Json
 
 data class FieldError(val field: String, val message: String)
@@ -126,6 +127,20 @@ object RuleValidator {
                         "选择器过长（>400 字符）"
                     )
                 }
+            }
+        }
+        rule.settle?.let { s ->
+            if (s.attempts < 0 || s.attempts > SettlePolicy.MAX_ATTEMPTS) {
+                errors += FieldError(
+                    "settle.attempts",
+                    "等待重读次数需在 0 到 " + SettlePolicy.MAX_ATTEMPTS + " 之间"
+                )
+            }
+            if (s.intervalMs < 0 || s.intervalMs > SettlePolicy.MAX_INTERVAL_MS) {
+                errors += FieldError(
+                    "settle.intervalMs",
+                    "重读间隔需在 0 到 " + SettlePolicy.MAX_INTERVAL_MS + " 毫秒之间"
+                )
             }
         }
         if (errors.isNotEmpty()) return RuleValidation.Invalid(errors)

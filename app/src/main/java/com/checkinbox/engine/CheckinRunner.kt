@@ -4,6 +4,7 @@ import com.checkinbox.data.Account
 import com.checkinbox.data.Site
 import com.checkinbox.diag.CrashLogger
 import com.checkinbox.domain.PacePolicy
+import com.checkinbox.domain.SettlePolicy
 import com.checkinbox.webview.BrowserController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -51,7 +52,7 @@ class CheckinRunner(private val browser: BrowserController) {
         }
 
         return if (rule == null || rule.actions.isEmpty()) {
-            heuristic(site, rule?.fallback?.keywords ?: Fallback().keywords, rule?.timeoutMs ?: 15_000)
+            heuristic(site, rule?.fallback?.keywords ?: Fallback().keywords, rule?.timeoutMs ?: 15_000, rule?.settle)
         } else {
             executeActions(rule, PacePolicy.actionDelayMs(site.actionDelayMs))
         }
@@ -83,11 +84,12 @@ class CheckinRunner(private val browser: BrowserController) {
         }
         delay(1_200)
         val body = eval(DomScript.READ_BODY).orEmpty()
-        return ResultJudge.judge(body, rule.result, clicked)
+        return ResultJudge.judgeWithSettle(body, rule.result, clicked, rule.settle) { eval(DomScript.READ_BODY).orEmpty() }
     }
 
     /** L2 启发式：采集候选 → 打分 → 点最高分 → 观察 3 秒。 */
-    suspend fun heuristic(site: Site, keywords: List<String>, timeoutMs: Long): CheckinResult {
+    /** 等待重读的等待策略（R11）：规则没配 settle 时传 null，行为与原来一致。 */
+    suspend fun heuristic(site: Site, keywords: List<String>, timeoutMs: Long, settle: SettleSpec? = null): CheckinResult {
         val raw = eval(DomScript.COLLECT_CANDIDATES).orEmpty()
         val candidates = parseCandidates(raw)
         val best = HeuristicScorer.scoreAll(candidates, keywords).firstOrNull()
@@ -96,7 +98,7 @@ class CheckinRunner(private val browser: BrowserController) {
         if (!clicked) return CheckinResult.Failed("点击签到入口失败，元素可能已失效")
         delay(3_000)
         val body = eval(DomScript.READ_BODY).orEmpty()
-        return ResultJudge.judge(body, ResultSpec(), true)
+        return ResultJudge.judgeWithSettle(body, ResultSpec(), true, settle) { eval(DomScript.READ_BODY).orEmpty() }
     }
 
     /**
