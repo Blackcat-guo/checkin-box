@@ -163,7 +163,7 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
 - **验收数字（R11 收尾，2026-12-14，0.9.0 / versionCode 6）**：
   - `:app:testDebugUnitTest` `BUILD SUCCESSFUL`，**29 个测试类 / 250 tests / 0 failures / 0 errors / 0 skipped**。
   - **发布包改由 GitHub Actions 构建**（用户要求，本机不再出 release）：`build.yml` 跑单测 + 出 debug APK artifact，`release.yml` 推 tag 出 Release。本机只做单测与编译校验。
-- **未做/待定**：两站真机验收（需用户手机登录态，清单见 `docs/R8-真机验收清单.md`）、代理分流真机验收、CrashLogger 版装机取证、CBOX1 修复后的真机复测、每站独立间隔与随机延迟、启发式 L2 在真实站点的命中率调优、规则级 `settle` 的图形化编辑（现在只能手写 JSON）、规则市场。
+- **未做/待定**：两站真机验收（需用户手机登录态，清单见 `docs/R11-真机验收清单.md`，R9–R11 的项优先跑）、代理分流真机验收、CrashLogger 版装机取证、CBOX1 修复后的真机复测、每站独立间隔与随机延迟、启发式 L2 在真实站点的命中率调优、规则级 `settle` 的图形化编辑（现在只能手写 JSON）、规则市场。
 - **远端**：`origin = https://github.com/Blackcat-guo/checkin-box.git`（公开仓库，2026-12-02 建，已推 `8d4ac30`）。推送需要带 `workflow` scope 的 token——仓库含 `.github/workflows/build.yml`，缺 scope 会被 GitHub 拒绝。
 - **CI 与 Release**：`build.yml`（push/PR 触发，跑单测 + 出 debug APK 作 artifact）与 `release.yml`（推 `v*` tag 触发，出 Release 并附 APK + sha256）都已在 GitHub 上实测通过（run 46712236572 / v0.5.0）。
 - **APK 体积口径**：CI 产出 `app-debug.apk = 12,869,666 字节`；本机 aarch64 构建同一份内容却约 19,021,482 字节——差别在签名块（本机多出 ~6.1MB 高熵签名数据），`apksigner verify` 通过、内容一致，**对外分发以 CI 产物为准**，不要用本机 APK 尺寸当基线。
