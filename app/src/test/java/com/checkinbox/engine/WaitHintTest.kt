@@ -1,6 +1,7 @@
 package com.checkinbox.engine
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -58,7 +59,7 @@ class WaitHintTest {
         val verify = WaitHint.resultOf("请完成人机验证")
         assertNotNull(verify)
         assertTrue(verify is CheckinResult.NeedLogin)
-        assertTrue(verify!!.message.contains("继续签到"))
+        assertTrue("提示要指向顶栏那个按钮：" + verify!!.message, verify.message.contains("继续"))
 
         val waiting = WaitHint.resultOf("正在处理，请稍候")
         assertNotNull(waiting)
@@ -70,5 +71,14 @@ class WaitHintTest {
     fun `hint text is user actionable`() {
         assertTrue(WaitHint.hintText(WaitKind.VERIFY).contains("浏览器"))
         assertTrue(WaitHint.hintText(WaitKind.WAITING).contains("处理"))
+    }
+
+    // 批量清单/详情页只对「要人过验证」显示接力入口，登录失效的提示不能误开这个口子。
+    @Test
+    fun `isVerifyHint matches only the verify sentence`() {
+        assertTrue(WaitHint.isVerifyHint(WaitHint.hintText(WaitKind.VERIFY)))
+        assertFalse(WaitHint.isVerifyHint(WaitHint.hintText(WaitKind.WAITING)))
+        assertFalse(WaitHint.isVerifyHint("验证码错误，请重新登录"))
+        assertFalse(WaitHint.isVerifyHint(null))
     }
 }

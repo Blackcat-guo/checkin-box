@@ -60,7 +60,8 @@ fun BrowserScreen(
     password: String = "",
     onPasswordConsumed: () -> Unit = {},
     loginSpec: com.checkinbox.engine.LoginSpec? = null,
-    oauthSelector: String = ""
+    oauthSelector: String = "",
+    onResumeCheckin: ((BrowserController) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -77,6 +78,8 @@ fun BrowserScreen(
     // 「完成」时如果页面看起来还是登录页，弹二次确认，避免把未登录的 Cookie 存进去。
     var confirmSave by remember(generation) { mutableStateOf(false) }
     var saving by remember(generation) { mutableStateOf(false) }
+    // 点「继续」后等签到跑完：按钮先置灰，避免重复触发。
+    var resuming by remember(generation) { mutableStateOf(false) }
 
     DisposableEffect(generation) {
         browser.onExternalJump = { externalJump = true }
@@ -112,7 +115,8 @@ fun BrowserScreen(
         }
     }
 
-    BackHandler { onClose(browser.cookiesFor(site.url)) }
+    // 正在用这个 WebView 重跑判定时不许退：销毁实例会让那次签到变成异常/超时。
+    BackHandler(enabled = !resuming) { onClose(browser.cookiesFor(site.url)) }
 
     Column(Modifier.fillMaxSize().background(palette.background)) {
         Row(
@@ -136,10 +140,45 @@ fun BrowserScreen(
             IconButtonTint(Icons.AutoMirrored.Rounded.ExitToApp) {
                 onOpenInFirefox(browser.currentUrl() ?: site.url)
             }
-            IconButtonTint(Icons.Rounded.Close) { onClose(browser.cookiesFor(site.url)) }
+            // 验证/等待型站点：用户在页面上过完人机验证后点这里，用当前这个 WebView
+            // 直接重跑一次签到（会话与 Cookie 都还在，不新开一个浏览器）。
+            if (onResumeCheckin != null) {
+                TextButton(
+                    onClick = {
+                        if (!resuming) {
+                            resuming = true
+                            onResumeCheckin?.invoke(browser)
+                        }
+                    },
+                    enabled = !resuming,
+                    modifier = Modifier.width(56.dp)
+                ) {
+                    Text(
+                        "继续",
+                        color = if (resuming) palette.secondary.copy(alpha = 0.4f) else IosColors.Blue,
+                        fontSize = 15.sp
+                    )
+                }
+            }
+            IconButtonTint(Icons.Rounded.Close, enabled = !resuming) {
+                if (!resuming) onClose(browser.cookiesFor(site.url))
+            }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(factory = { browser.webView }, modifier = Modifier.fillMaxSize())
+            // 正在用这个 WebView 重跑判定：给一句明确反馈，这期间返回/关闭都被挡住。
+            if (resuming) {
+                Text(
+                    "正在判定结果，请稍候…",
+                    fontSize = 13.sp,
+                    color = palette.secondary,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(palette.card)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
             if (loadFailed) {
                 Column(
                     Modifier
@@ -176,6 +215,9 @@ fun BrowserScreen(
         ) {
             Text(
                 when {
+                    // 接力模式：这一屏的主要动作是「过验证 → 点继续」，别把用户引去点「完成」。
+                    onResumeCheckin != null && resuming -> "正在用当前页面会话重跑签到，请稍候"
+                    onResumeCheckin != null -> "完成页面上的验证后，点右上角「继续」重跑签到"
                     externalJump -> "已跳转到外部应用完成授权，返回本页后点「完成」"
                     fillError -> "没找到账号输入框，请在页面里手动登录后再点「完成」"
                     oauthMiss -> "没找到第三方登录按钮，请在页面里手动点一下登录"
@@ -201,9 +243,13 @@ fun BrowserScreen(
                     Modifier
                         .weight(1f)
                         .height(44.dp)
-                        .background(IosColors.Blue, RoundedCornerShape(12.dp))
+                        .background(
+                            if (resuming) palette.separator.copy(alpha = 0.25f) else IosColors.Blue,
+                            RoundedCornerShape(12.dp)
+                        )
                         .clickableNoRipple {
-                            if (saving) return@clickableNoRipple
+                            // 接力判定期间不许「完成」：它会关掉浏览器，把正在跑的那次签到打断。
+                            if (saving || resuming) return@clickableNoRipple
                             scope.launch {
                                 saving = true
                                 // 完成时先看当前页面是否还像登录页：若是，先问用户确认再存。
@@ -219,7 +265,14 @@ fun BrowserScreen(
                             }
                         },
                     contentAlignment = Alignment.Center
-                ) { Text("完成", color = androidx.compose.ui.graphics.Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+                ) {
+                    Text(
+                        "完成",
+                        color = if (resuming) palette.secondary.copy(alpha = 0.4f) else androidx.compose.ui.graphics.Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }
@@ -251,10 +304,15 @@ fun BrowserScreen(
 @Composable
 private fun IconButtonTint(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    TextButton(onClick = onClick, modifier = Modifier.width(44.dp)) {
-        Icon(icon, contentDescription = null, tint = IosColors.Blue)
+    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.width(44.dp)) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (enabled) IosColors.Blue else iosPalette().secondary.copy(alpha = 0.4f)
+        )
     }
 }
 

@@ -6,6 +6,7 @@ import com.checkinbox.data.Site
 import com.checkinbox.data.SiteDao
 import com.checkinbox.engine.CheckinResult
 import com.checkinbox.engine.RetryPolicy
+import com.checkinbox.engine.WaitHint
 import com.checkinbox.webview.BrowserController
 import com.checkinbox.webview.ProxyApplier
 import com.checkinbox.webview.ProxyPlanGate
@@ -19,7 +20,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** 一个站点的批量执行结果。 */
-data class BatchItem(val siteId: Long, val name: String, val status: String, val message: String)
+data class BatchItem(val siteId: Long, val name: String, val status: String, val message: String, val canResume: Boolean = false)
 
 /** 批量进度：done/total 用于进度条，current 是正在跑的站点名。 */
 data class BatchProgress(
@@ -86,7 +87,11 @@ class BatchCheckinRunner(
                 }
 
                 val result = checkinWithRetry(site, browser)
-                items += BatchItem(site.id, site.name, result.status, result.message)
+                items += BatchItem(
+                    site.id, site.name, result.status, result.message,
+                    // 只有「站点要人过验证」才给接力入口；登录失效要用户重新登录，不是同一个动作。
+                    canResume = result is CheckinResult.NeedLogin && WaitHint.isVerifyHint(result.message)
+                )
                 onProgress(BatchProgress(index + 1, sites.size, null, items.toList()))
             }
         } finally {

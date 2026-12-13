@@ -31,11 +31,18 @@ class CheckinRunner(private val browser: BrowserController) {
     /** 动作停顿抖动的随机源：进程级复用一个实例即可，无需加密强度。 */
     private val random = Random()
 
-    /** 按规则执行。规则为空时走启发式。 */
-    suspend fun run(site: Site, rule: Rule?, account: Account? = null): CheckinResult {
+    /**
+     * 执行一次签到。规则为空时走启发式。
+     *
+     * reload=false 用于「用户刚过完人机验证」的接力：页面已经开着，
+     * 不能再 load 一次（会把刚解开的验证状态冲掉），直接在现有会话上重跑规则。
+     */
+    suspend fun run(site: Site, rule: Rule?, account: Account? = null, reload: Boolean = true): CheckinResult {
         CrashLogger.breadcrumb("CheckinRunner.run 开始 site=" + site.id)
-        val loaded = browser.load(site.url)
-        if (!loaded) return CheckinResult.Failed("页面加载超时，检查网络或代理设置")
+        if (reload) {
+            val loaded = browser.load(site.url)
+            if (!loaded) return CheckinResult.Failed("页面加载超时，检查网络或代理设置")
+        }
         if (account?.cookieCipher != null) {
             // Cookie 已由调用方写回 WebView；这里只等待页面完成一次导航。
             delay(300)

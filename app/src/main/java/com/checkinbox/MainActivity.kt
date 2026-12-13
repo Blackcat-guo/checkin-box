@@ -211,6 +211,8 @@ class MainActivity : FragmentActivity() {
         var detailSiteId by rememberSaveable { mutableLongStateOf(-1L) }
         // 深链回跳后是否直接打开内置浏览器补登录。
         var autoLogin by rememberSaveable { mutableStateOf(false) }
+        // 从批量清单的「继续」进来：详情页打开后直接进浏览器等用户过验证。
+        var resumeSite by rememberSaveable { mutableStateOf(false) }
         // 规则库是设置页进来的全屏子页，不占用 Tab。
         var ruleLibrary by rememberSaveable { mutableStateOf(false) }
         // 稳定性自检同样是设置页进来的全屏子页。
@@ -283,7 +285,8 @@ class MainActivity : FragmentActivity() {
                 ruleRepository = app.ruleRepository,
                 cookieCipher = app.cookieCipher,
                 autoLogin = autoLogin,
-                onBack = { detailSiteId = -1L; autoLogin = false }
+                resumeOnOpen = resumeSite,
+                onBack = { detailSiteId = -1L; autoLogin = false; resumeSite = false }
             )
             return
         }
@@ -295,7 +298,8 @@ class MainActivity : FragmentActivity() {
                     when (current) {
                         0 -> SitesScreen(
                             siteDao = app.db.siteDao(),
-                            onOpenSite = { detailSiteId = it; autoLogin = false },
+                            onOpenSite = { detailSiteId = it; autoLogin = false; resumeSite = false },
+                            onResumeSite = { detailSiteId = it; autoLogin = false; resumeSite = true },
                             batchRunner = batchRunner
                         )
                         1 -> LogsScreen(app.db.logDao(), app.db.siteDao())

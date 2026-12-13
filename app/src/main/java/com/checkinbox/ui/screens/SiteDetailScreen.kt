@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,7 @@ import com.checkinbox.domain.PacePolicy
 import com.checkinbox.domain.RuleRepository
 import com.checkinbox.engine.CheckinResult
 import com.checkinbox.engine.Rule
+import com.checkinbox.engine.WaitHint
 import com.checkinbox.security.CookieCipher
 import com.checkinbox.ui.components.ConfirmDialog
 import com.checkinbox.ui.components.IosDivider
@@ -79,6 +81,7 @@ import com.checkinbox.webview.ProxyApplier
 import com.checkinbox.webview.ProxyPlanGate
 import com.checkinbox.webview.ProxyRoute
 import com.checkinbox.webview.Route
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -99,6 +102,8 @@ fun SiteDetailScreen(
     ruleRepository: RuleRepository,
     cookieCipher: CookieCipher,
     autoLogin: Boolean = false,
+    // 从批量清单的「继续」进来：直接开浏览器并用现有会话重跑判定（用户已在那里过完验证）。
+    resumeOnOpen: Boolean = false,
     onBack: () -> Unit
 ) {
     // 初始值必须是 null 而不是 emptyList()：Room 的首次查询是异步的，
@@ -170,6 +175,8 @@ fun SiteDetailScreen(
     var showOauthLogin by remember { mutableStateOf(false) }
     var pendingOauthProvider by remember { mutableStateOf("") }
     var pendingOauthSelector by remember { mutableStateOf("") }
+    // 详情页最近结果是「人机验证」时，开浏览器过完验证后回跳再跑一次（不重载页面）。
+    var resumeAfterLogin by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) { onDispose { browser.destroy() } }
 
@@ -178,6 +185,67 @@ fun SiteDetailScreen(
         if (autoLogin) {
             recording = false
             showBrowser = true
+        }
+    }
+
+    // 批量清单里点「继续」进来的：先开浏览器（会话还在），由用户自己再点一次顶栏「继续」
+    // 触发重跑判定——不自动开跑，避免页面还没加载完就判一轮、也避免绕过用户确认。
+    // 用 rememberSaveable 记一次：转屏重建时不要又把浏览器弹出来。
+    var resumeHandled by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(resumeOnOpen) {
+        if (resumeOnOpen && !resumeHandled) {
+            resumeHandled = true
+            recording = false
+            resumeAfterLogin = true
+            showBrowser = true
+        }
+    }
+
+    // 「立即签到」与「已完成验证，继续签到」共用的执行体：同一套代理闸门与落库口径。
+    // target 是本次要跑的 WebView：普通签到用详情页自己的 browser；验证接力用用户刚过完
+    // 人机验证的那个浏览器实例（会话与 Cookie 都还在）。resume=true 时复用现有会话、不重载页面，
+    // 跑完自动收起浏览器，回到详情页展示结果。
+    val runCheckin: (BrowserController, Boolean) -> Unit = { target, resume ->
+        running = true
+        lastResult = null
+        proxyNotice = null
+        scope.launch {
+            try {
+                // 先应用一次进程级代理计划（幂等：计划没变时只是一次查询），再确认本站能不能走。
+                val gate = ProxyPlanGate.ensure(context)
+                val routeNow = ProxyRoute.resolve(
+                    mode = site.proxyMode,
+                    globalEnabled = gate.enabled,
+                    globalSpec = gate.spec,
+                    proxySupported = ProxyApplier.isSupported()
+                )
+                val blocked = when {
+                    routeNow is Route.Unsupported -> routeNow.reason
+                    routeNow is Route.Proxy && !gate.ok -> gate.failure ?: "代理配置没有生效"
+                    else -> null
+                }
+                if (blocked != null) {
+                    // 宁可明确失败，也不静默直连（「始终走代理」的站点直连可能直接触发风控）。
+                    proxyNotice = blocked + "；为避免直连，本次没有执行签到"
+                    return@launch
+                }
+                val service = CheckinService(siteDao, accountDao, logDao, cookieCipher)
+                // 验证接力不重载页面：刚过完人机验证的会话要原样复用，重载会把验证状态冲掉。
+                lastResult = service.checkin(site, target, reload = !resume)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 任何意外都不能让界面卡在「执行中」：明确记失败，并留下诊断线索。
+                CrashLogger.event("checkin", "签到执行异常", e)
+                lastResult = CheckinResult.Failed(e.message ?: "执行异常")
+            } finally {
+                running = false
+                // 接力跑完（无论成败）都收起浏览器：会话已经用过，留着只会让用户以为还没结束。
+                if (resume) {
+                    resumeAfterLogin = false
+                    showBrowser = false
+                }
+            }
         }
     }
 
@@ -218,6 +286,8 @@ fun SiteDetailScreen(
                 pendingOauthProvider = ""
                 pendingOauthSelector = ""
                 loginMode = LoginType.COOKIE
+                // 只是关掉浏览器、没点「继续」：只清标志，不自动跑签到。
+                resumeAfterLogin = false
             },
             onPicked = { selector, _ ->
                 scope.launch {
@@ -246,7 +316,11 @@ fun SiteDetailScreen(
             password = pendingPassword,
             onPasswordConsumed = { pendingPassword = "" },
             loginSpec = ruleRepository.read(site)?.loginSpec,
-            oauthSelector = pendingOauthSelector
+            oauthSelector = pendingOauthSelector,
+            onResumeCheckin = if (resumeAfterLogin) {
+                // 标志留给 runCheckin 的 finally 清：中途清掉会让顶栏「继续」按钮在跑的时候消失。
+                { target -> runCheckin(target, true) }
+            } else null
         )
         return
     }
@@ -354,36 +428,7 @@ fun SiteDetailScreen(
                             Icon(Icons.Rounded.PlayArrow, null, tint = IosColors.Green, modifier = Modifier.size(22.dp))
                         }
                     },
-                    onClick = if (running) null else ({
-                        running = true
-                        lastResult = null
-                        proxyNotice = null
-                        scope.launch {
-                            // 先应用一次进程级代理计划（幂等：计划没变时只是一次查询），再确认本站能不能走。
-                            val gate = ProxyPlanGate.ensure(context)
-                            val routeNow = ProxyRoute.resolve(
-                                mode = site.proxyMode,
-                                globalEnabled = gate.enabled,
-                                globalSpec = gate.spec,
-                                proxySupported = ProxyApplier.isSupported()
-                            )
-                            val blocked = when {
-                                routeNow is Route.Unsupported -> routeNow.reason
-                                routeNow is Route.Proxy && !gate.ok -> gate.failure ?: "代理配置没有生效"
-                                else -> null
-                            }
-                            if (blocked != null) {
-                                // 宁可明确失败，也不静默直连（「始终走代理」的站点直连可能直接触发风控）。
-                                proxyNotice = blocked + "；为避免直连，本次没有执行签到"
-                                running = false
-                                return@launch
-                            }
-                            val service = CheckinService(siteDao, accountDao, logDao, cookieCipher)
-                            val result = service.checkin(site, browser)
-                            lastResult = result
-                            running = false
-                        }
-                    })
+                    onClick = if (running) null else ({ runCheckin(browser, false) })
                 )
                 IosDivider()
                 IosRow(
@@ -392,6 +437,14 @@ fun SiteDetailScreen(
                     onClick = { recording = false; showBrowser = true }
                 )
                 IosDivider()
+                if (WaitHint.isVerifyHint((lastResult as? CheckinResult.NeedLogin)?.message)) {
+                    IosRow(
+                        title = "已完成验证，继续签到",
+                        subtitle = "在浏览器里过完人机验证后，回来再跑一次",
+                        onClick = { resumeAfterLogin = true; recording = false; showBrowser = true }
+                    )
+                    IosDivider()
+                }
                 IosRow(
                     title = "账号密码登录",
                     subtitle = "用站点账号登录，密码不会保存",

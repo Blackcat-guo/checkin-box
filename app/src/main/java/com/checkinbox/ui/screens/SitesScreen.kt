@@ -71,7 +71,10 @@ fun SitesScreen(
     siteDao: SiteDao,
     onOpenSite: (Long) -> Unit,
     modifier: Modifier = Modifier,
-    batchRunner: BatchCheckinRunner? = null
+    batchRunner: BatchCheckinRunner? = null,
+    // 批量清单里「继续」带接力语义：进详情页后直接开浏览器等用户过验证，
+    // 而不是像普通打开那样落在详情页上（那里最近结果为空，看不到接力入口）。
+    onResumeSite: ((Long) -> Unit)? = null
 ) {
     val sites by siteDao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
     val scope = rememberCoroutineScope()
@@ -159,7 +162,8 @@ fun SitesScreen(
                     batchJob?.cancel()
                     batchJob = null
                     batchProgress = null
-                }
+                },
+                onResume = { onResumeSite?.invoke(it) ?: onOpenSite(it) }
             )
         }
 
@@ -183,7 +187,8 @@ private fun BatchDialog(
     progress: BatchProgress,
     running: Boolean,
     onCancel: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onResume: (Long) -> Unit
 ) {
     val palette = iosPalette()
     Dialog(onDismissRequest = { if (!running) onDismiss() }) {
@@ -214,7 +219,8 @@ private fun BatchDialog(
                     .verticalScroll(rememberScrollState())
             ) {
                 progress.items.forEach { item ->
-                    BatchRow(item)
+                    // 批量还在跑时「继续」置灰：点进去会离开本页，正在跑的批次会被连带取消。
+                    BatchRow(item, onResume, resumeEnabled = !running)
                     IosDivider()
                 }
                 if (progress.items.isEmpty()) {
@@ -234,11 +240,14 @@ private fun BatchDialog(
 }
 
 @Composable
-private fun BatchRow(item: BatchItem) {
+private fun BatchRow(item: BatchItem, onResume: (Long) -> Unit, resumeEnabled: Boolean) {
     val palette = iosPalette()
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(item.name, fontSize = 15.sp, color = palette.text, modifier = Modifier.weight(1f))
         StatusPill(item.status)
+        if (item.canResume) {
+            IosTextButton(text = "继续", onClick = { onResume(item.siteId) }, enabled = resumeEnabled)
+        }
     }
 }
 

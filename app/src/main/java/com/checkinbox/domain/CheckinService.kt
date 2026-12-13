@@ -26,9 +26,14 @@ class CheckinService(
     private val cookieCipher: CookieCipher
 ) {
 
-    suspend fun checkin(site: Site, browser: BrowserController): CheckinResult {
+    /**
+     * 执行一次签到并落库。reload=false 用于验证接力：复用已开好的页面会话，不重新加载。
+     */
+    suspend fun checkin(site: Site, browser: BrowserController, reload: Boolean = true): CheckinResult {
         val account = accountDao.bySite(site.id).firstOrNull { it.enabled }
-        if (account?.cookieCipher != null) {
+        // 接力模式不写回 Cookie：用户刚在这个 WebView 里过完人机验证，会话里已经有最新的
+        // Cookie（可能还带着验证票据），用库里那份旧的按名字覆盖回去会把刚拿到的状态冲掉。
+        if (reload && account?.cookieCipher != null) {
             val cookie = runCatching { cookieCipher.decrypt(account.cookieCipher, site.id) }.getOrNull()
             if (!cookie.isNullOrBlank()) {
                 browser.importCookies(site.url, cookie)
@@ -47,7 +52,7 @@ class CheckinService(
         }
 
         val runner = CheckinRunner(browser)
-        val result = runCatching { runner.run(site, rule, account) }
+        val result = runCatching { runner.run(site, rule, account, reload) }
             .getOrElse { CheckinResult.Failed(it.message ?: "执行异常") }
 
         if (account != null) {

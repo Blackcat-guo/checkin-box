@@ -1,6 +1,7 @@
 package com.checkinbox.domain
 
 import com.checkinbox.engine.CheckinResult
+import com.checkinbox.engine.SettleSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -58,5 +59,21 @@ class SettlePolicyTest {
     fun `waitText rounds up to whole seconds`() {
         assertEquals("等待 6 秒后仍没有结果文案", SettlePolicy.waitText(3, 2_000))
         assertEquals("等待 1 秒后仍没有结果文案", SettlePolicy.waitText(1, 500))
+    }
+
+    // R11：规则没配 settle 时用默认窗口，而不是"不重读"——否则异步站点永远等不到结果。
+    @Test
+    fun `effective falls back to defaults when rule has no settle`() {
+        val window = SettlePolicy.effective(null)
+        assertEquals(SettlePolicy.DEFAULT_ATTEMPTS, window.attempts)
+        assertEquals(SettlePolicy.DEFAULT_INTERVAL_MS, window.intervalMs)
+    }
+
+    @Test
+    fun `effective keeps explicit opt-out and clamps out of range`() {
+        assertEquals(0, SettlePolicy.effective(SettleSpec(attempts = 0, intervalMs = 0)).attempts)
+        val clamped = SettlePolicy.effective(SettleSpec(attempts = 99, intervalMs = 99_999))
+        assertEquals(SettlePolicy.MAX_ATTEMPTS, clamped.attempts)
+        assertEquals(SettlePolicy.MAX_INTERVAL_MS, clamped.intervalMs)
     }
 }

@@ -87,12 +87,12 @@ class ResultJudgeTest {
         assertEquals(CheckinStatus.UNKNOWN, r.status)
     }
 
-    // ⑨ VERIFY 文案（人机验证）未点击也判 NeedLogin，并给「继续签到」指引
+    // ⑨ VERIFY 文案（人机验证）未点击也判 NeedLogin，并给「继续」接力指引
     @Test
     fun `verify text without click - returns NeedLogin with resume hint`() {
         val r = ResultJudge.judge("请完成人机验证后继续", spec, clicked = false)
         assertEquals(CheckinStatus.NEED_LOGIN, r.status)
-        assertTrue("提示应指引用户去浏览器完成后继续：" + r.message, r.message.contains("继续签到"))
+        assertTrue("提示应指引用户去浏览器完成后继续：" + r.message, r.message.contains("继续"))
     }
 
     // ⑩ WAITING 文案 + 已点击 → Unknown，且提示说明页面仍在处理
@@ -117,12 +117,14 @@ class ResultJudgeTest {
         assertEquals(CheckinStatus.SUCCESS, r.status)
     }
 
-    // R11 ⑬ settle 为 null：不重读，read 根本不会被调用
+    // R11 ⑬ 规则显式关掉等待（attempts = 0）：不重读，read 根本不会被调用
     @Test
-    fun `judgeWithSettle null settle - does not reread`() = runBlocking {
+    fun `judgeWithSettle explicit zero attempts - does not reread`() = runBlocking {
         var reads = 0
         val r = ResultJudge.judgeWithSettle(
-            "页面加载完成，等待用户操作", spec, clicked = true, settle = null,
+            "页面加载完成，等待用户操作", spec, clicked = true,
+            // 显式关掉等待（规则里写 attempts = 0）时，与 R10 行为一致：只判一次。
+            settle = SettleSpec(attempts = 0, intervalMs = 0),
             read = { reads++; "签到成功" }
         )
         assertEquals(CheckinStatus.UNKNOWN, r.status)
@@ -164,5 +166,27 @@ class ResultJudgeTest {
         assertEquals(CheckinStatus.UNKNOWN, r.status)
         assertEquals(SettlePolicy.waitText(2, 10), r.message)
         assertTrue("等待话术应说明等了多久：" + r.message, r.message.contains("等待"))
+    }
+
+    // R11 ⑰ 登录失败文案与验证文案同时出现 → 按登录处理（登录特征更具体，优先于验证特征）
+    @Test
+    fun `login failure text wins over verify text`() {
+        val r = ResultJudge.judge("登录已过期，请完成人机验证后继续", spec, clicked = true)
+        assertEquals(CheckinStatus.NEED_LOGIN, r.status)
+        assertTrue("登录特征应优先，提示应是登录口径：" + r.message, r.message.contains("登录"))
+        assertTrue("不应把用户引向接力入口：" + r.message, !WaitHint.isVerifyHint(r.message))
+    }
+
+    // R11 ⑱ 等待文案经重读拿到成功 → 重读循环里提前收工，不再读满次数
+    @Test
+    fun `judgeWithSettle stops rereading once result is definite`() = runBlocking {
+        val reads = mutableListOf<String>()
+        val r = ResultJudge.judgeWithSettle(
+            "排队中，请稍候", spec, clicked = true,
+            settle = SettleSpec(attempts = 3, intervalMs = 5),
+            read = { reads += "x"; "签到成功" }
+        )
+        assertEquals(CheckinStatus.SUCCESS, r.status)
+        assertEquals("成功出现后应立即停，只多读一次：" + reads.size, 1, reads.size)
     }
 }

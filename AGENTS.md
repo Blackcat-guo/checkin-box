@@ -110,7 +110,7 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
 - 三 Tab：站点 / 记录 / 设置；分组卡片列表、胶囊开关、无 FAB、无 Material 波纹。
 - 文案用中文；数字（今日 x/y、连续天数）必须从数据派生，不硬编码。
 
-## 10. 当前状态（更新于 R8 收尾 / 0.8.0，2026-12-05）
+## 10. 当前状态（更新于 R11 收尾 / 0.9.0，2026-12-14）
 
 - **R1 骨架**：完成。三 Tab、Room、Keystore 加密、生物识别、iOS 组件库、CI。
 - **R2 单站闭环**：完成。内置 WebView 登录与 Cookie 加密入库、Firefox/Custom Tabs 跳转 + 深链 `checkinbox://auth` 回跳（`AuthDeepLink` 纯 JVM 解析、`FirefoxLauncher.callbackUrl` 供站点/用户手动跳转）、规则三入口（录制/表单/JSON）、单站签到执行。
@@ -148,12 +148,22 @@ JSON schema v1，字段：`schema/id/version/updatedAt/source/match/loginCheck/a
   - **R8-A 启发式打分改进**（`a306afe`）：`engine/HeuristicScorer.kt` 在原有加分之外补三类刹车——已签到文案（已签到 / 已签 / 已完成 / 已领取 / 明天再来…）不给关键词分并倒扣 45；负向词（登录 / 注册 / 续费 / 支付 / 搜索…）倒扣 40；长文案（>16 字）关键词只给 20 分并倒扣 30。常量全部具名。新增 `engine/HeuristicScorerFixtureTest.kt` + `app/src/test/resources/heuristic-fixtures.json`（8 个离线场景）固定「该选谁 / 该拒选」。
   - **R8-B 记录页闭环**（`f642136`）：按站点筛选 + 按日分组 + 导出 CSV 反馈 + 清空记录；`domain/LogQuery.kt` 扩纯函数，`data/Daos.kt` 补查询，`LogsScreen.kt` 改造列表。
   - **R8-C 稳定性自检**（`0252a89`）：新增 `domain/DiagReports.kt`（`kindFromName` / `scrub` 逐行过滤凭据 / `summarize` / `recentReports`）与 `domain/SelfCheck.kt`（六项判定 OK/WARN/FAIL）；`diag/CrashLogger.kt` 加 `recentReports(context, limit)`；设置页「诊断 → 稳定性自检」进入 `SelfCheckScreen`，列出六项状态与最近诊断记录，`MainActivity` 用 `rememberSaveable` + `BackHandler` 整页切换。
-- **验收数字（2026-12-05 01:30 本机真实产物，0.8.0 / versionCode 5，含 R8）**：
+- **R9 修复 Cookie 加密失败（`9513f25`）**：真机上 `CryptoBox.encrypt` 报 `Caller-provided IV not permitted`——AndroidKeyStore 的 AES-GCM 自带 IV，禁止调用方传 `GCMParameterSpec`。改为不传规格、IV 从 `cipher.iv` 取并随密文存（布局 `[12字节IV][密文+tag]` 不变），`decrypt` 仍传调用方 IV；`KeystoreKeys.isUsable` 同步去掉规格，避免可用密钥被误判失效。
+- **R9b 修复登录后 Cookie 静默不落库（`29bc441`）**：根因是 `SiteDetailScreen` 的 `onClose` 从父级 `BrowserController` 取 Cookie，而登录发生在 `BrowserScreen` 自建的另一个 WebView 实例里——两个实例 Cookie 隔离，父级读到空串后整块跳过，无报错。改法：`BrowserScreen` 的 `onClose` 改成 `(String?) -> Unit`，用自己的实例取 `cookiesFor(site.url)` 传出去，四个调用点（返回键/关闭/完成/仍要保存）统一走回调参数。
+- **R10 动作抖动（`2c68361`）**：`PacePolicy.jitteredActionDelayMs` 以 `actionDelayMs` 为基准在 ±25% 随机并夹取到 `[1, MAX_ACTION_DELAY_MS]`，基准为 0（关闭停顿）时保持 0；`CheckinRunner` 每次点击后的固定 delay 改为抖动值，降低固定节奏被风控识别的风险。
+- **R11 验证与等待型站点（0.9.0 / versionCode 6）**：记录见 `docs/R11-开发记录.md`，设计见 `docs/R11-验证与等待型站点-设计.md`。分 5 步，已提交 1-3 步（`1010316` / `bb314bb`）。
+  - **SettlePolicy 等待重读**：`DEFAULT_ATTEMPTS = 3`、`DEFAULT_INTERVAL_MS = 2000`、`MAX_ATTEMPTS = 8`、`MAX_INTERVAL_MS = 10000`（单站封顶 80 秒）。`ResultJudge.judgeWithSettle` 只对 `UNKNOWN` 重读，拿到确定结果立即收工；`SettlePolicy.effective(spec)` 让 `null` 回落默认窗口、显式 `attempts = 0` 才关闭。**注意**：设计稿原文写的是「缺省不重读」，实现时改成「缺省 3×2 秒」——异步站点多是启发式站点（无规则），缺省关闭等于机制对它们失效。
+  - **WaitHint 文案识别**：`engine/WaitHint.kt` 分 `VERIFY`（人机验证/滑块/captcha/cloudflare）与 `WAITING`（正在处理/排队中/请稍候）两类，另加整句 `isVerifyHint`。判定链顺序 `already → success → needLogin → 登录页特征 → 等待特征 → clicked`；`VERIFY` 与是否点击无关，`WAITING` 只在点击后算数。落点：`VERIFY → NeedLogin`（提示点「继续」）、`WAITING → Unknown`，不新增状态、不动 DB。
+  - **人工接力「继续」**：详情页在 `NeedLogin` 且是验证提示时出现「已完成验证，继续签到」；点开内置浏览器（不重载，复用会话）→ 用户过验证 → 顶栏「继续」→ 用同一 WebView 实例重跑判定（`reload = false`）→ 跑完收起浏览器。接力期间「继续」/关闭/返回键/底部「完成」全部禁用，避免销毁实例。`CheckinService.checkin(reload = false)` 跳过 `importCookies`，防止旧 Cookie 冲掉刚拿到的验证票据。批量清单该行也有「继续」，批次仍在跑时置灰。
+- **验收数字（R8 历史口径，2026-12-05，0.8.0 / versionCode 5）**：
   - `:app:testDebugUnitTest` `BUILD SUCCESSFUL`，**27 个测试类 / 215 tests / 0 failures / 0 errors / 0 skipped**。
   - `:app:assembleDebug` → `app-debug.apk = 13,249,348 字节`，sha256 `d5252d136b48a91f87c23f712ff6b7174f14cb75f3ce712e44f0eacf871d51ae`。
   - `:app:assembleRelease`（R8 + shrinkResources + lintVital）→ `app-release.apk = 2,151,092 字节（≈2.05MB）`，sha256 `a3fcdb9d66d56506d38eed20ccc0f12ba055c1485c4f750f609a5cfb845c775a`，满足 DESIGN §13「release < 15MB」。
   - `aapt2 dump badging app-release.apk` → `versionCode='5' versionName='0.8.0'`。
-- **未做/待定**：两站真机验收（需用户手机登录态，清单见 `docs/R8-真机验收清单.md`）、代理分流真机验收、CrashLogger 版装机取证、CBOX1 修复后的真机复测、每站独立间隔与随机延迟、启发式 L2 在真实站点的命中率调优、规则市场。
+- **验收数字（R11 收尾，2026-12-14，0.9.0 / versionCode 6）**：
+  - `:app:testDebugUnitTest` `BUILD SUCCESSFUL`，**29 个测试类 / 250 tests / 0 failures / 0 errors / 0 skipped**。
+  - **发布包改由 GitHub Actions 构建**（用户要求，本机不再出 release）：`build.yml` 跑单测 + 出 debug APK artifact，`release.yml` 推 tag 出 Release。本机只做单测与编译校验。
+- **未做/待定**：两站真机验收（需用户手机登录态，清单见 `docs/R8-真机验收清单.md`）、代理分流真机验收、CrashLogger 版装机取证、CBOX1 修复后的真机复测、每站独立间隔与随机延迟、启发式 L2 在真实站点的命中率调优、规则级 `settle` 的图形化编辑（现在只能手写 JSON）、规则市场。
 - **远端**：`origin = https://github.com/Blackcat-guo/checkin-box.git`（公开仓库，2026-12-02 建，已推 `8d4ac30`）。推送需要带 `workflow` scope 的 token——仓库含 `.github/workflows/build.yml`，缺 scope 会被 GitHub 拒绝。
 - **CI 与 Release**：`build.yml`（push/PR 触发，跑单测 + 出 debug APK 作 artifact）与 `release.yml`（推 `v*` tag 触发，出 Release 并附 APK + sha256）都已在 GitHub 上实测通过（run 46712236572 / v0.5.0）。
 - **APK 体积口径**：CI 产出 `app-debug.apk = 12,869,666 字节`；本机 aarch64 构建同一份内容却约 19,021,482 字节——差别在签名块（本机多出 ~6.1MB 高熵签名数据），`apksigner verify` 通过、内容一致，**对外分发以 CI 产物为准**，不要用本机 APK 尺寸当基线。

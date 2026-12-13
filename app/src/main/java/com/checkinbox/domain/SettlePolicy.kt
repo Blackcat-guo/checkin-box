@@ -1,6 +1,7 @@
 package com.checkinbox.domain
 
 import com.checkinbox.engine.CheckinResult
+import com.checkinbox.engine.SettleSpec
 
 /**
  * 等待重读窗口（R11）：一次签到在判定前可能还没出结果。
@@ -32,6 +33,15 @@ object SettlePolicy {
     fun attempts(raw: Int): Int = raw.coerceIn(0, MAX_ATTEMPTS)
 
     fun intervalMs(raw: Int): Int = raw.coerceIn(0, MAX_INTERVAL_MS)
+
+    /**
+     * 实际生效的窗口：规则没配 settle（null）时用默认 3 次 × 2 秒；
+     * 显式写了 attempts = 0 表示用户主动关掉等待，就真的不重读。
+     * 越界值在这里一并收敛，调用方不必重复判断。
+     */
+    fun effective(spec: SettleSpec?): SettleSpec =
+        if (spec == null) SettleSpec(DEFAULT_ATTEMPTS, DEFAULT_INTERVAL_MS)
+        else SettleSpec(attempts(spec.attempts), intervalMs(spec.intervalMs))
 
     /** 已判出确定结果就不再等：只有 UNKNOWN 值得重读，成功/失败/需登录都直接收工。 */
     fun shouldRetry(result: CheckinResult): Boolean = result is CheckinResult.Unknown

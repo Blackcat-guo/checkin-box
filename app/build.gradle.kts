@@ -14,8 +14,8 @@ android {
         applicationId = "com.checkinbox"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.8.0"
+        versionCode = 6
+        versionName = "0.9.0"
     }
 
     buildTypes {

@@ -63,9 +63,16 @@ object WaitHint {
 
     /** 该类对应的中文提示（直接展示给用户）。 */
     fun hintText(kind: WaitKind): String = when (kind) {
-        WaitKind.VERIFY -> "站点要求人机验证，请在浏览器里完成后点「继续签到」"
+        // 按钮文案要和界面上的一致：内置浏览器顶栏是「继续」。
+        WaitKind.VERIFY -> "站点要求人机验证：在浏览器里完成验证后点「继续」重跑签到"
         WaitKind.WAITING -> "页面仍在处理（等待超时前未出结果）"
     }
+
+    /**
+     * 这条结果提示是不是「需要人过验证」。批量清单与详情页据此显示「继续」入口，
+     * 用整句比对而不是 contains("验证")——登录失败提示里也常带「验证码」字样。
+     */
+    fun isVerifyHint(message: String?): Boolean = message == hintText(WaitKind.VERIFY)
 
     /** 命中时直接给出判定结果，未命中返回 null（调用方继续后面的判定分支）。 */
     fun resultOf(body: String): CheckinResult? = when (kindOf(body)) {

@@ -80,14 +80,16 @@ data class LoginSpec(
  * 这类站点在规则里声明 attempts/intervalMs，引擎在判定为 UNKNOWN 时按间隔重读页面文本；
  * 一旦读到确定结果（成功/已签/需登录/失败）立即结束，不做固定时长的死等。
  *
- * 缺省（null 或 attempts=0）表示不重读——老规则导出的 JSON 不带这个字段，行为不变。
+ * 缺省（规则里不写这个字段）表示用默认窗口：3 次 × 2 秒（见 domain.SettlePolicy）。
+ * 要彻底关掉等待，显式写 attempts = 0 或 intervalMs = 0——老规则导出的 JSON 不带该字段，
+ * 行为从"只判一次"变成"最多多等 6 秒"，这是 R11 有意改的：异步出结果的站点占多数。
  * 上限由 domain.SettlePolicy 统一收敛，这里只存原始值。
  */
 @Serializable
 data class SettleSpec(
     /** 重读次数。0 = 不重读。 */
     val attempts: Int = 0,
-    /** 两次重读之间的间隔（毫秒）。0 = 只判一次（与不重读等价）。 */
+    /** 两次重读之间的间隔（毫秒）。0 = 不重读（避免 0 间隔空转）。 */
     val intervalMs: Int = 0
 )
 
@@ -110,7 +112,7 @@ data class Rule(
     val timeoutMs: Long = 15_000,
     /** 可选：登录流程描述。缺省 null 表示纯人工登录，老规则不受影响。 */
     val loginSpec: LoginSpec? = null,
-    /** 可选：等待重读窗口。缺省 null = 只判一次，行为与 R10 及以前完全一致。 */
+    /** 可选：等待重读窗口。缺省 = 默认 3 次 × 2 秒；写 attempts = 0 表示关掉等待。 */
     val settle: SettleSpec? = null
 ) {
     companion object {

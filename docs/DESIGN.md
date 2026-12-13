@@ -233,6 +233,9 @@ Room 迁移策略：v1 起即带 `exportSchema = true`，schema JSON 入库，�
 | **R6 三种登录方式** | OAuth、账号密码、Cookie 三种登录统一在 WebView 内完成；密码不落库 | ✅ 完成（0.7.0 / versionCode 4，tag `v0.7.0`） |
 | **R7 自动化四批** | B1 判定兜底与 OAuth 外跳、B2 站内节奏、B3 记录与通知闭环、B4 收尾 | ✅ 完成（0.8.0 / versionCode 5，tag `v0.8.0`） |
 | **R8 可靠性与自检** | A 启发式打分改进（已签到抑制 / 负向词 / 长文本降权）、B 记录页筛选分组导出清空、C 稳定性自检页与诊断报告读取 | ✅ 完成（0.8.0 / versionCode 5，见 `docs/R8-开发记录.md`） |
+| **R9 加密与登录修复** | Cookie 加密「Caller-provided IV not permitted」修复；登录后 Cookie 静默不落库（父/子 WebView 实例 Cookie 隔离）修复 | ✅ 完成（`9513f25` / `29bc441`） |
+| **R10 动作抖动** | 动作停顿加 ±25% 随机抖动，降低固定节奏被风控识别的风险 | ✅ 完成（`2c68361`） |
+| **R11 验证与等待型站点** | 等待重读窗口（SettlePolicy）、验证/等待文案识别（WaitHint）、人工接力「继续签到」 | ✅ 完成（0.9.0 / versionCode 6，见 `docs/R11-开发记录.md`）；发布包改由 GitHub Actions 构建 |
 
 ---
 
